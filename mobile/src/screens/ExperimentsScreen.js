@@ -1,35 +1,41 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  ScrollView, 
-  TouchableOpacity, 
-  TextInput, 
-  Modal, 
-  Alert 
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  FlatList,
+  RefreshControl,
+  TouchableOpacity,
+  TextInput,
+  Modal,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
-import { 
-  getExperiments, 
-  createExperiment, 
-  setExperimentStatus, 
-  deleteExperiment, 
-  subscribeToStore 
+import {
+  getExperiments,
+  createExperiment,
+  setExperimentStatus,
+  deleteExperiment,
+  syncAllFromPhpBackend,
+  subscribeToStore,
 } from '../services/storage';
+import { GlowCyanButton, GlassButton, TechBadge } from '../components/WebUI';
 
-const STATUSES = ['Planned', 'In Progress', 'Completed', 'On Hold'];
+const STATUSES = ['Planned', 'In Progress', 'Completed', 'Archived'];
 
+// Exact replica of experiments.php (screenshot 10_experiments.png)
 export default function ExperimentsScreen() {
   const [experiments, setExperiments] = useState(getExperiments());
   const [modalVisible, setModalVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // New protocol form state
   const [title, setTitle] = useState('');
-  const [material, setMaterial] = useState('Gold (Au)');
-  const [size, setSize] = useState('45');
-  const [cellLine, setCellLine] = useState('HeLa');
+  const [coreMaterial, setCoreMaterial] = useState('');
+  const [npType, setNpType] = useState('');
+  const [sizeNm, setSizeNm] = useState('');
+  const [cellLine, setCellLine] = useState('');
   const [desc, setDesc] = useState('');
 
   useEffect(() => {
@@ -39,187 +45,198 @@ export default function ExperimentsScreen() {
     return unsub;
   }, []);
 
-  const handleCreate = () => {
-    if (!title.trim()) {
-      Alert.alert('Required', 'Please enter a laboratory protocol title.');
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await syncAllFromPhpBackend();
+    setRefreshing(false);
+  };
+
+  const handleCreate = async () => {
+    if (!title.trim() || !coreMaterial.trim() || !cellLine.trim()) {
+      Alert.alert('Required', 'Please fill out Protocol Title, Core Material, and Target Cell Line.');
       return;
     }
-
-    createExperiment({
-      title,
-      core_material: material,
-      particle_size_nm: parseFloat(size) || 45,
-      target_cell_line: cellLine,
-      description: desc
+    await createExperiment({
+      title: title.trim(),
+      core_material: coreMaterial.trim(),
+      nanoparticle_type: npType.trim() || 'Polymeric',
+      particle_size_nm: parseFloat(sizeNm) || 45,
+      target_cell_line: cellLine.trim(),
+      description: desc.trim(),
     });
-
     setModalVisible(false);
     setTitle('');
+    setCoreMaterial('');
+    setNpType('');
+    setSizeNm('');
+    setCellLine('');
     setDesc('');
   };
 
-  const handleStatusCycle = (item) => {
-    const currIdx = STATUSES.indexOf(item.status);
-    const nextStatus = STATUSES[(currIdx + 1) % STATUSES.length];
-    setExperimentStatus(item.id, nextStatus);
+  const handleCycleStatus = (exp) => {
+    const idx = STATUSES.indexOf(exp.status);
+    setExperimentStatus(exp.id, STATUSES[(idx + 1) % STATUSES.length]);
   };
 
   const handleDelete = (id, expTitle) => {
-    Alert.alert(
-      'Delete Protocol',
-      `Delete "${expTitle}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Delete', 
-          style: 'destructive',
-          onPress: () => deleteExperiment(id)
-        }
-      ]
-    );
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'Completed': return COLORS.success;
-      case 'In Progress': return COLORS.primary;
-      case 'Planned': return COLORS.secondary;
-      case 'On Hold': return COLORS.warning;
-      default: return COLORS.textMuted;
-    }
+    Alert.alert('Delete Experiment', `Are you sure you want to delete "${expTitle}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteExperiment(id) },
+    ]);
   };
 
   return (
     <View style={styles.container}>
-      {/* Top Banner */}
-      <View style={styles.topBar}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.heading}>Laboratory Protocols</Text>
-          <Text style={styles.subheading}>Track cellular uptake assay lifecycles</Text>
-        </View>
-        <TouchableOpacity 
-          style={styles.addBtn}
-          onPress={() => setModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={20} color="#000" />
-        </TouchableOpacity>
-      </View>
+      <FlatList
+        contentContainerStyle={styles.content}
+        data={experiments}
+        keyExtractor={(item) => String(item.id)}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.cyan} />
+        }
+        ListHeaderComponent={
+          <View>
+            <Text style={styles.heading}>Laboratory Experiment Tracker</Text>
+            <Text style={styles.subheading}>
+              Track real in-vitro and in-vivo nanoparticle protocol validations in Supabase Cloud Database.
+            </Text>
 
-      {/* List */}
-      <ScrollView contentContainerStyle={styles.listContent}>
-        {experiments.map((item) => {
-          const statusCol = getStatusColor(item.status);
-          const sizeVal = item.particle_size_nm || item.size_nm || 45;
-          const mat = item.core_material || item.material || 'Gold';
-          const cell = item.target_cell_line || item.cell_type || 'HeLa';
-
+            <GlowCyanButton
+              title="New Experiment"
+              icon={<Ionicons name="add" size={17} color="#ffffff" />}
+              onPress={() => setModalVisible(true)}
+              style={{ marginBottom: 18, alignSelf: 'flex-start' }}
+            />
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={styles.card}>
+            <Text style={styles.cardDesc}>No lab experiments recorded yet.</Text>
+          </View>
+        }
+        renderItem={({ item: exp }) => {
+          const variant =
+            exp.status === 'Completed' ? 'emerald' : exp.status === 'In Progress' ? 'cyan' : 'primary';
           return (
-            <View key={item.id} style={styles.card}>
-              <View style={styles.cardHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>{item.title}</Text>
-                  <Text style={styles.specsSub}>
-                    {mat} • {sizeVal}nm • {cell}
-                  </Text>
-                </View>
-                <TouchableOpacity 
-                  onPress={() => handleDelete(item.id, item.title)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <Ionicons name="trash-outline" size={17} color={COLORS.danger} />
-                </TouchableOpacity>
+            <View style={styles.card}>
+              <View style={styles.cardTop}>
+                <TechBadge label={exp.status} variant={variant} />
+                <Text style={styles.timeText}>{exp.created_at || 'Recent'}</Text>
               </View>
 
-              {item.description ? (
-                <Text style={styles.descText}>{item.description}</Text>
-              ) : null}
+              <Text style={styles.cardTitle}>{exp.title}</Text>
+              <Text style={styles.cardDesc}>
+                {exp.description || 'No detailed protocol description attached.'}
+              </Text>
 
-              {/* Status Pill with Tap to Cycle */}
-              <View style={styles.footerRow}>
-                <TouchableOpacity 
-                  style={[styles.statusBadge, { borderColor: statusCol, backgroundColor: `${statusCol}18` }]}
-                  onPress={() => handleStatusCycle(item)}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.statusDot, { backgroundColor: statusCol }]} />
-                  <Text style={[styles.statusText, { color: statusCol }]}>{item.status}</Text>
-                  <Ionicons name="sync-outline" size={12} color={statusCol} style={{ marginLeft: 2 }} />
+              <View style={styles.glassCard}>
+                <Text style={styles.metaLine}>
+                  Material: <Text style={styles.metaStrong}>{exp.core_material}</Text>
+                </Text>
+                <Text style={styles.metaLine}>
+                  Particle Size: <Text style={styles.metaStrong}>{exp.particle_size_nm} nm</Text>
+                </Text>
+                <Text style={styles.metaLine}>
+                  Target Cell Line: <Text style={styles.metaStrong}>{exp.target_cell_line}</Text>
+                </Text>
+              </View>
+
+              <View style={styles.cardFooter}>
+                <TouchableOpacity style={styles.selectBox} onPress={() => handleCycleStatus(exp)}>
+                  <Text style={styles.selectText}>{exp.status}</Text>
+                  <Ionicons name="chevron-down" size={14} color={COLORS.textSecondary} />
                 </TouchableOpacity>
 
-                <Text style={styles.cycleHint}>Tap to change status</Text>
+                <TouchableOpacity
+                  style={styles.trashBtn}
+                  onPress={() => handleDelete(exp.id, exp.title)}
+                >
+                  <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
+                </TouchableOpacity>
               </View>
             </View>
           );
-        })}
-      </ScrollView>
+        }}
+      />
 
-      {/* Add Protocol Modal */}
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      <Modal visible={modalVisible} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>New Laboratory Protocol</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Ionicons name="close" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
+          <ScrollView contentContainerStyle={styles.modalScroll}>
+            <View style={styles.modalPanel}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>New Laboratory Protocol</Text>
+                <TouchableOpacity onPress={() => setModalVisible(false)}>
+                  <Ionicons name="close" size={22} color={COLORS.textSecondary} />
+                </TouchableOpacity>
+              </View>
 
-            <ScrollView style={{ maxHeight: 380 }}>
-              <Text style={styles.inputLabel}>Protocol Title *</Text>
+              <Text style={styles.label}>PROTOCOL TITLE</Text>
               <TextInput
-                style={styles.formInput}
+                style={styles.input}
                 value={title}
                 onChangeText={setTitle}
-                placeholder="e.g. MDA-MB-231 Kinetic Assay"
+                placeholder="e.g. Liposomal Paclitaxel HeLa Kinetic Study"
                 placeholderTextColor={COLORS.textMuted}
               />
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Text style={styles.label}>CORE MATERIAL</Text>
+              <TextInput
+                style={styles.input}
+                value={coreMaterial}
+                onChangeText={setCoreMaterial}
+                placeholder="e.g. Gold (Au)"
+                placeholderTextColor={COLORS.textMuted}
+              />
+
+              <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Core Material</Text>
+                  <Text style={styles.label}>CATEGORY</Text>
                   <TextInput
-                    style={styles.formInput}
-                    value={material}
-                    onChangeText={setMaterial}
+                    style={styles.input}
+                    value={npType}
+                    onChangeText={setNpType}
+                    placeholder="e.g. Polymeric"
+                    placeholderTextColor={COLORS.textMuted}
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Size (nm)</Text>
+                  <Text style={styles.label}>SIZE (NM)</Text>
                   <TextInput
-                    style={styles.formInput}
-                    value={size}
-                    onChangeText={setSize}
+                    style={styles.input}
+                    value={sizeNm}
+                    onChangeText={setSizeNm}
                     keyboardType="numeric"
+                    placeholder="e.g. 45.0"
+                    placeholderTextColor={COLORS.textMuted}
                   />
                 </View>
               </View>
 
-              <Text style={styles.inputLabel}>Target Cell Line</Text>
+              <Text style={styles.label}>TARGET CELL LINE</Text>
               <TextInput
-                style={styles.formInput}
+                style={styles.input}
                 value={cellLine}
                 onChangeText={setCellLine}
+                placeholder="e.g. HeLa"
+                placeholderTextColor={COLORS.textMuted}
               />
 
-              <Text style={styles.inputLabel}>Description / Objectives</Text>
+              <Text style={styles.label}>PROTOCOL DESCRIPTION</Text>
               <TextInput
-                style={[styles.formInput, { height: 70 }]}
+                style={[styles.input, { minHeight: 72 }]}
                 value={desc}
                 onChangeText={setDesc}
-                placeholder="Describe methodology, incubation timeline..."
-                placeholderTextColor={COLORS.textMuted}
                 multiline
+                placeholder="Incubation time, dosing, and assay details..."
+                placeholderTextColor={COLORS.textMuted}
               />
-            </ScrollView>
 
-            <TouchableOpacity 
-              style={styles.saveBtn}
-              onPress={handleCreate}
-            >
-              <Text style={styles.saveBtnText}>Create Protocol</Text>
-            </TouchableOpacity>
-          </View>
+              <View style={styles.modalActions}>
+                <GlassButton title="Cancel" onPress={() => setModalVisible(false)} />
+                <GlowCyanButton title="Create Experiment" onPress={handleCreate} style={{ flex: 1 }} />
+              </View>
+            </View>
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -227,154 +244,82 @@ export default function ExperimentsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.surfaceBorder,
-  },
-  heading: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  subheading: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  addBtn: {
-    backgroundColor: COLORS.primary,
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  listContent: {
-    padding: 16,
-    paddingBottom: 90,
-  },
+  container: { flex: 1, backgroundColor: COLORS.background },
+  content: { padding: 18, paddingBottom: 100 },
+  heading: { fontSize: 24, fontWeight: '800', color: '#ffffff', marginBottom: 4 },
+  subheading: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 14 },
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 6,
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 3,
-  },
-  specsSub: {
-    fontSize: 11,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  descText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    lineHeight: 18,
-    marginVertical: 8,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.05)',
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 14,
-    borderWidth: 1,
-    gap: 6,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  cycleHint: {
-    fontSize: 10,
-    color: COLORS.textMuted,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: '80%',
-    borderWidth: 1,
-    borderColor: COLORS.surfaceBorder,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
     marginBottom: 16,
   },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.text,
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  timeText: { fontSize: 12, color: COLORS.textSecondary },
+  cardTitle: { fontSize: 17, fontWeight: '700', color: '#ffffff', marginBottom: 8 },
+  cardDesc: { fontSize: 13, color: COLORS.textSecondary, lineHeight: 19, marginBottom: 12 },
+  glassCard: {
+    backgroundColor: COLORS.surfaceCard,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.05)',
+    marginBottom: 14,
+    gap: 4,
   },
-  inputLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-    marginTop: 8,
+  metaLine: { fontSize: 13, color: COLORS.textSecondary },
+  metaStrong: { color: '#ffffff', fontWeight: '700' },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.1)',
   },
-  formInput: {
-    backgroundColor: COLORS.surfaceLight,
+  selectBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.inputBg,
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
     borderRadius: 8,
-    padding: 10,
-    color: COLORS.text,
-    fontSize: 13,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  selectText: { color: '#ffffff', fontSize: 13 },
+  trashBtn: {
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+    padding: 8,
+    borderRadius: 8,
+  },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)' },
+  modalScroll: { padding: 18, paddingTop: 40 },
+  modalPanel: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
   },
-  saveBtn: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 16,
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#ffffff' },
+  label: { color: '#e2e8f0', fontSize: 12, fontWeight: '600', marginTop: 12, marginBottom: 6 },
+  input: {
+    backgroundColor: COLORS.inputBg,
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#ffffff',
+    fontSize: 13,
   },
-  saveBtnText: {
-    color: '#000',
-    fontSize: 14,
-    fontWeight: '800',
-  },
+  twoCol: { flexDirection: 'row', gap: 10 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
 });

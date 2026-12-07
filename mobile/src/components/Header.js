@@ -3,177 +3,161 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
 
-export default function Header({ subtitle, activeTab, onNavigate }) {
-  const isSubScreen = ['experiments', 'history', 'settings'].includes(activeTab);
+const ROUTE_TITLES = {
+  dashboard: 'NanoAnalyzer',
+  predict: 'New Analysis',
+  analytics: 'Visualization',
+  history: 'Analysis History',
+  labhub: 'Lab & Data Hub',
+  results: 'Simulation Results',
+  datasets: 'Dataset Manager',
+  experiments: 'Experiments',
+  reports: 'PDF Reports',
+  chatbot: 'AI Assistant',
+  notifications: 'Notifications',
+  profile: 'Researcher Profile',
+  settings: 'Settings',
+  contact: 'Support & Contact',
+  admin: 'Admin Panel',
+};
+
+// Native Mobile AppBar (supports Drawer menu on Tab roots & Back arrow on Stack screens)
+export default function Header({
+  routeName = 'dashboard',
+  showBack = false,
+  onOpenMenu,
+  onGoBack,
+  onNavigate,
+  unreadCount = 0,
+  backendConnected = false,
+}) {
+  const title = ROUTE_TITLES[routeName] || 'NanoAnalyzer';
 
   return (
-    <View style={styles.header}>
-      <View style={styles.titleContainer}>
-        {isSubScreen ? (
-          <TouchableOpacity 
-            style={styles.backBtn}
-            onPress={() => onNavigate && onNavigate('dashboard')}
+    <View style={styles.navbar}>
+      <View style={styles.leftRow}>
+        {showBack ? (
+          <TouchableOpacity
+            testID="back-btn"
+            accessibilityLabel="Go back"
+            accessibilityRole="button"
+            style={styles.glassBtn}
+            onPress={onGoBack}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={18} color={COLORS.primary} />
-            <Text style={styles.backBtnText}>Dashboard</Text>
+            <Ionicons name="arrow-back" size={20} color={COLORS.cyan} />
           </TouchableOpacity>
         ) : (
-          <View style={styles.brandRow}>
-            <View style={styles.iconCircle}>
-              <Ionicons name="git-network-outline" size={18} color={COLORS.primary} />
-            </View>
-            <Text style={styles.brandTitle}>
-              Nano<Text style={styles.brandAccent}>Analyzer</Text>
+          <TouchableOpacity
+            testID="menu-toggle-btn"
+            accessibilityLabel="Open navigation menu"
+            accessibilityRole="button"
+            style={styles.glassBtn}
+            onPress={onOpenMenu}
+            activeOpacity={0.7}
+          >
+            <Ionicons name="menu" size={20} color="#ffffff" />
+          </TouchableOpacity>
+        )}
+
+        <View style={styles.titleBlock}>
+          <Text style={styles.screenTitle} numberOfLines={1}>
+            {title}
+          </Text>
+          <View style={styles.statusRow}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: backendConnected ? COLORS.success : COLORS.primary },
+              ]}
+            />
+            <Text style={styles.statusLabel}>
+              {backendConnected ? 'PHP Backend Synced' : 'Cloud Engine Ready'}
             </Text>
           </View>
-        )}
-        {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+        </View>
       </View>
 
-      <View style={styles.actionsRow}>
-        {/* Quick Protocols Icon */}
+      <View style={styles.rightRow}>
         <TouchableOpacity
-          style={[styles.iconActionBtn, activeTab === 'experiments' && styles.iconActionBtnActive]}
-          onPress={() => onNavigate && onNavigate('experiments')}
+          style={styles.glassBtn}
+          onPress={() => onNavigate && onNavigate('notifications')}
           activeOpacity={0.7}
         >
-          <Ionicons 
-            name={activeTab === 'experiments' ? "flask" : "flask-outline"} 
-            size={18} 
-            color={activeTab === 'experiments' ? COLORS.primary : COLORS.textSecondary} 
-          />
+          <Ionicons name="notifications-outline" size={18} color="#ffffff" />
+          {unreadCount > 0 && <View style={styles.alertDot} />}
         </TouchableOpacity>
 
-        {/* Quick History Icon */}
         <TouchableOpacity
-          style={[styles.iconActionBtn, activeTab === 'history' && styles.iconActionBtnActive]}
-          onPress={() => onNavigate && onNavigate('history')}
-          activeOpacity={0.7}
+          style={styles.avatarBtn}
+          onPress={() => onNavigate && onNavigate('profile')}
+          activeOpacity={0.75}
         >
-          <Ionicons 
-            name={activeTab === 'history' ? "time" : "time-outline"} 
-            size={18} 
-            color={activeTab === 'history' ? COLORS.primary : COLORS.textSecondary} 
-          />
+          <View style={styles.avatarCircle}>
+            <Ionicons name="person" size={15} color="#ffffff" />
+          </View>
         </TouchableOpacity>
-
-        {/* Quick Settings Icon */}
-        <TouchableOpacity
-          style={[styles.iconActionBtn, activeTab === 'settings' && styles.iconActionBtnActive]}
-          onPress={() => onNavigate && onNavigate('settings')}
-          activeOpacity={0.7}
-        >
-          <Ionicons 
-            name={activeTab === 'settings' ? "settings" : "settings-outline"} 
-            size={18} 
-            color={activeTab === 'settings' ? COLORS.primary : COLORS.textSecondary} 
-          />
-        </TouchableOpacity>
-
-        <View style={styles.badge}>
-          <View style={styles.statusDot} />
-          <Text style={styles.badgeText}>STANDALONE</Text>
-        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 12,
-    backgroundColor: COLORS.surface,
+  navbar: {
+    height: 60,
+    backgroundColor: COLORS.sidebarBg,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.surfaceBorder,
-  },
-  titleContainer: {
-    flex: 1,
-  },
-  brandRow: {
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: 10,
   },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 2,
-  },
-  backBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.primary,
-  },
-  iconCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: COLORS.primaryGlow,
-    alignItems: 'center',
-    justifyContent: 'center',
+  leftRow: { flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 },
+  glassBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderWidth: 1,
-    borderColor: COLORS.primary,
-  },
-  brandTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: COLORS.text,
-    letterSpacing: 0.3,
-  },
-  brandAccent: {
-    color: COLORS.primary,
-  },
-  subtitle: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  iconActionBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: COLORS.surfaceLight,
+    borderColor: COLORS.surfaceBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconActionBtnActive: {
-    backgroundColor: 'rgba(6, 182, 212, 0.2)',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
+  titleBlock: { flex: 1 },
+  screenTitle: { fontSize: 17, fontWeight: '700', color: '#ffffff' },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 1 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusLabel: { fontSize: 10, fontWeight: '600', color: COLORS.textSecondary },
+  rightRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  alertDot: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: COLORS.danger,
+    borderWidth: 1.5,
+    borderColor: COLORS.sidebarBg,
   },
-  badge: {
-    flexDirection: 'row',
+  avatarBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
     alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 16,
-    gap: 5,
-    backgroundColor: 'rgba(6, 182, 212, 0.12)',
-    borderWidth: 1,
-    borderColor: COLORS.primary,
+    justifyContent: 'center',
   },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+  avatarCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: COLORS.primary,
-  },
-  badgeText: {
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    color: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

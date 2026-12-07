@@ -6,42 +6,30 @@ import { COLORS } from '../constants/theme';
 export default class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, errorMsg: '' };
   }
 
   static getDerivedStateFromError(error) {
-    return { hasError: true, error };
+    return { hasError: true, errorMsg: error?.message || 'Unexpected runtime error' };
   }
-
-  componentDidCatch(error, errorInfo) {
-    console.error('ErrorBoundary caught an error:', error, errorInfo);
-  }
-
-  handleReload = () => {
-    this.setState({ hasError: false, error: null });
-  };
 
   render() {
     if (this.state.hasError) {
       return (
         <View style={styles.container}>
-          <View style={styles.card}>
-            <View style={styles.iconCircle}>
-              <Ionicons name="alert-circle" size={32} color={COLORS.danger} />
-            </View>
-            <Text style={styles.title}>Runtime Exception</Text>
-            <Text style={styles.desc}>
-              {this.state.error?.message || 'An unexpected rendering error occurred.'}
-            </Text>
-            <TouchableOpacity style={styles.btn} onPress={this.handleReload}>
-              <Ionicons name="refresh" size={16} color="#000" />
-              <Text style={styles.btnText}>Reload Screen</Text>
-            </TouchableOpacity>
-          </View>
+          <Ionicons name="alert-circle" size={46} color={COLORS.danger} />
+          <Text style={styles.title}>Application Error</Text>
+          <Text style={styles.msg}>{this.state.errorMsg}</Text>
+          <TouchableOpacity
+            style={styles.btn}
+            onPress={() => this.setState({ hasError: false, errorMsg: '' })}
+          >
+            <Ionicons name="refresh" size={16} color="#ffffff" />
+            <Text style={styles.btnText}>Reload Screen</Text>
+          </TouchableOpacity>
         </View>
       );
     }
-
     return this.props.children;
   }
 }
@@ -54,50 +42,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
   },
-  card: {
-    backgroundColor: COLORS.surface,
-    padding: 24,
-    borderRadius: 20,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.surfaceBorder,
-    width: '100%',
-  },
-  iconCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 8,
-  },
-  desc: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    textAlign: 'center',
-    lineHeight: 18,
-    marginBottom: 20,
-  },
+  title: { fontSize: 18, fontWeight: '800', color: '#ffffff', marginTop: 12 },
+  msg: { fontSize: 13, color: COLORS.textSecondary, textAlign: 'center', marginVertical: 10 },
   btn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 12,
+    backgroundColor: COLORS.cyan,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginTop: 8,
   },
-  btnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#000',
-  },
+  btnText: { color: '#ffffff', fontWeight: '700', fontSize: 14 },
 });
-

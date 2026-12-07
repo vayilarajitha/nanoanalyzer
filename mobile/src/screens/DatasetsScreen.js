@@ -1,33 +1,40 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  ScrollView, 
-  TouchableOpacity, 
-  TextInput, 
-  Modal, 
-  Alert,
-  Share 
-} from 'react-native';
+import { View, Text, StyleSheet, FlatList, RefreshControl, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, MATERIALS, CELL_TYPES } from '../constants/theme';
-import { getDatasets, createDataset, deleteDataset, subscribeToStore, exportDatasetsToCsvString } from '../services/storage';
+import { COLORS, MATERIALS, NP_TYPES } from '../constants/theme';
+import {
+  getDatasets,
+  createDataset,
+  deleteDataset,
+  exportDatasetsToCsvString,
+  syncAllFromPhpBackend,
+  subscribeToStore,
+} from '../services/storage';
+import {
+  ScrollView,
+  TextInput,
+  Modal,
+  Alert,
+  Share,
+} from 'react-native';
+import { GlowCyanButton, GlassButton, TechBadge } from '../components/WebUI';
 
+// Exact replica of datasets.php (screenshot 09_datasets.png)
 export default function DatasetsScreen() {
   const [datasets, setDatasets] = useState(getDatasets());
   const [search, setSearch] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // New dataset form state
-  const [newName, setNewName] = useState('');
-  const [newMaterial, setNewMaterial] = useState('Gold (Au)');
-  const [newSize, setNewSize] = useState('45');
-  const [newCharge, setNewCharge] = useState('18');
-  const [newCell, setNewCell] = useState('HeLa');
-  const [newUptake, setNewUptake] = useState('85');
-  const [newToxicity, setNewToxicity] = useState('10');
-  const [newNotes, setNewNotes] = useState('');
+  const [name, setName] = useState('');
+  const [coreMaterial, setCoreMaterial] = useState('Gold (Au)');
+  const [npType, setNpType] = useState('Polymeric');
+  const [sizeNm, setSizeNm] = useState('45.0');
+  const [chargeMv, setChargeMv] = useState('20.0');
+  const [cellType, setCellType] = useState('HeLa');
+  const [uptake, setUptake] = useState('85.0');
+  const [toxicity, setToxicity] = useState('12.0');
+  const [notes, setNotes] = useState('');
 
   useEffect(() => {
     const unsub = subscribeToStore(() => {
@@ -36,273 +43,224 @@ export default function DatasetsScreen() {
     return unsub;
   }, []);
 
-  const handleCreate = () => {
-    if (!newName.trim()) {
-      Alert.alert('Required', 'Please enter a dataset formulation name.');
-      return;
-    }
-
-    createDataset({
-      name: newName,
-      core_material: newMaterial,
-      nanoparticle_type: 'Inorganic',
-      size_nm: parseFloat(newSize) || 45,
-      surface_charge_mv: parseFloat(newCharge) || 0,
-      cell_type: newCell,
-      uptake_efficiency_percent: parseFloat(newUptake) || 85,
-      toxicity_score: parseFloat(newToxicity) || 10,
-      notes: newNotes
-    });
-
-    setModalVisible(false);
-    setNewName('');
-    setNewNotes('');
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await syncAllFromPhpBackend();
+    setRefreshing(false);
   };
 
-  const handleDelete = (id, name) => {
-    Alert.alert(
-      'Delete Dataset',
-      `Are you sure you want to remove "${name}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Delete', 
-          style: 'destructive',
-          onPress: () => deleteDataset(id)
-        }
-      ]
-    );
+  const handleCreate = async () => {
+    if (!name.trim() || !cellType.trim()) {
+      Alert.alert('Required', 'Dataset Name and Cell Line are required.');
+      return;
+    }
+    await createDataset({
+      name: name.trim(),
+      core_material: coreMaterial,
+      nanoparticle_type: npType,
+      size_nm: parseFloat(sizeNm) || 45,
+      surface_charge_mv: parseFloat(chargeMv) || 0,
+      cell_type: cellType.trim(),
+      uptake_efficiency_percent: parseFloat(uptake) || 85,
+      toxicity_score: parseFloat(toxicity) || 12,
+      notes: notes.trim(),
+    });
+    setModalVisible(false);
+    setName('');
+    setNotes('');
+  };
+
+  const handleDelete = (id, dsName) => {
+    Alert.alert('Delete Dataset', `Delete this dataset entry ("${dsName}")?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteDataset(id) },
+    ]);
   };
 
   const handleExportCsv = async () => {
-    const csv = exportDatasetsToCsvString();
     try {
-      await Share.share({
-        title: 'NanoAnalyzer Formulations CSV',
-        message: csv,
-      });
-    } catch (error) {
-      Alert.alert('CSV Export Data', csv);
-    }
+      await Share.share({ message: exportDatasetsToCsvString(), title: 'nanoanalyzer_datasets.csv' });
+    } catch (_) {}
   };
 
-  const filtered = datasets.filter(d => {
+  const filtered = datasets.filter((d) => {
     const q = search.toLowerCase();
-    const name = (d.name || d.dataset_name || '').toLowerCase();
-    const mat = (d.core_material || d.material || '').toLowerCase();
-    const cell = (d.cell_type || '').toLowerCase();
-    return name.includes(q) || mat.includes(q) || cell.includes(q);
+    return (
+      (d.name || '').toLowerCase().includes(q) ||
+      (d.core_material || '').toLowerCase().includes(q) ||
+      (d.cell_type || '').toLowerCase().includes(q)
+    );
   });
 
   return (
     <View style={styles.container}>
-      {/* Top Search & Action Bar */}
-      <View style={styles.topBar}>
-        <View style={styles.searchBox}>
-          <Ionicons name="search" size={16} color={COLORS.textMuted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search material, cell line, name..."
-            placeholderTextColor={COLORS.textMuted}
-            value={search}
-            onChangeText={setSearch}
-          />
-        </View>
-        <TouchableOpacity 
-          style={styles.csvBtn}
-          onPress={handleExportCsv}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="download-outline" size={18} color={COLORS.primary} />
-        </TouchableOpacity>
-        <TouchableOpacity 
-          style={styles.addBtn}
-          onPress={() => setModalVisible(true)}
-          activeOpacity={0.8}
-        >
-          <Ionicons name="add" size={20} color="#000" />
-        </TouchableOpacity>
-      </View>
+      <FlatList
+        contentContainerStyle={styles.content}
+        data={filtered}
+        keyExtractor={(item) => String(item.id)}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={COLORS.cyan} />
+        }
+        ListHeaderComponent={
+          <View>
+            <Text style={styles.heading}>Nanoparticle Dataset Manager</Text>
+            <Text style={styles.subheading}>
+              Curated experimental datasets stored in Supabase Cloud Database with full CRUD support.
+            </Text>
 
-      {/* Datasets List */}
-      <ScrollView contentContainerStyle={styles.listContent}>
-        <View style={styles.countRow}>
-          <Text style={styles.countText}>
-            Showing <Text style={styles.boldText}>{filtered.length}</Text> nanoparticle formulations
-          </Text>
-        </View>
+            <View style={styles.topBtns}>
+              <GlassButton
+                title="Export CSV"
+                icon={<Ionicons name="download-outline" size={16} color="#ffffff" />}
+                onPress={handleExportCsv}
+              />
+              <GlowCyanButton
+                title="Add Dataset"
+                icon={<Ionicons name="add" size={17} color="#ffffff" />}
+                onPress={() => setModalVisible(true)}
+                style={{ flex: 1 }}
+              />
+            </View>
 
-        {filtered.map((item) => {
-          const name = item.name || item.dataset_name || 'Nanoparticle Formulation';
-          const size = item.size_nm || item.nanoparticle_size || 45;
-          const charge = item.surface_charge_mv || item.charge || 0;
-          const material = item.core_material || item.material || 'Polymer';
-          const cell = item.cell_type || 'General';
-          const uptake = item.uptake_efficiency_percent ?? '--';
-          const toxicity = item.toxicity_score ?? '--';
-
-          return (
-            <View key={item.id} style={styles.itemCard}>
-              <View style={styles.itemHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.itemTitle}>{name}</Text>
-                  <View style={styles.tagRow}>
-                    <View style={styles.matBadge}>
-                      <Text style={styles.matText}>{material}</Text>
-                    </View>
-                    <View style={styles.cellBadge}>
-                      <Text style={styles.cellText}>{cell}</Text>
-                    </View>
-                  </View>
-                </View>
-                <TouchableOpacity 
-                  onPress={() => handleDelete(item.id, name)} 
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            <View style={styles.panelTop}>
+              <View style={styles.searchBox}>
+                <Ionicons name="search" size={16} color={COLORS.textMuted} />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Search datasets..."
+                  placeholderTextColor={COLORS.textMuted}
+                  value={search}
+                  onChangeText={setSearch}
+                />
+              </View>
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          <View style={styles.panelEmpty}>
+            <Text style={styles.emptyText}>No datasets found.</Text>
+          </View>
+        }
+        ListFooterComponent={<View style={styles.panelBottom} />}
+        renderItem={({ item: row, index: idx }) => (
+          <View style={styles.panelRowWrap}>
+            <View style={[styles.rowItem, idx === filtered.length - 1 && { borderBottomWidth: 0 }]}>
+              <View style={styles.rowTop}>
+                <Text style={styles.rowTitle}>{row.name}</Text>
+                <TouchableOpacity
+                  style={styles.trashBtn}
+                  onPress={() => handleDelete(row.id, row.name)}
                 >
-                  <Ionicons name="trash-outline" size={18} color={COLORS.danger} />
+                  <Ionicons name="trash-outline" size={14} color={COLORS.danger} />
                 </TouchableOpacity>
               </View>
 
-              <View style={styles.specsGrid}>
-                <View style={styles.specBox}>
-                  <Text style={styles.specLabel}>Diameter</Text>
-                  <Text style={styles.specVal}>{size} nm</Text>
-                </View>
-                <View style={styles.specBox}>
-                  <Text style={styles.specLabel}>Zeta Potential</Text>
-                  <Text style={styles.specVal}>{charge} mV</Text>
-                </View>
-                <View style={styles.specBox}>
-                  <Text style={styles.specLabel}>Uptake</Text>
-                  <Text style={[styles.specVal, { color: COLORS.success }]}>{uptake}%</Text>
-                </View>
-                <View style={styles.specBox}>
-                  <Text style={styles.specLabel}>Toxicity</Text>
-                  <Text style={[styles.specVal, { color: COLORS.warning }]}>{toxicity}%</Text>
-                </View>
+              <View style={styles.badgesRow}>
+                <TechBadge label={row.core_material} variant="primary" />
+                <TechBadge label={row.cell_type} variant="cyan" />
+                <Text style={styles.typeText}>{row.nanoparticle_type}</Text>
               </View>
 
-              {item.notes ? (
-                <Text style={styles.notesText} numberOfLines={2}>
-                  "{item.notes}"
+              <View style={styles.metricsRow}>
+                <Text style={styles.metricWhite}>{row.size_nm} nm</Text>
+                <Text style={styles.metricWhite}>
+                  {row.surface_charge_mv > 0 ? `+${row.surface_charge_mv}` : row.surface_charge_mv} mV
                 </Text>
-              ) : null}
+                <Text style={styles.metricWhite}>Uptake: {row.uptake_efficiency_percent}%</Text>
+                <Text style={styles.metricWhite}>Tox: {row.toxicity_score}</Text>
+              </View>
             </View>
-          );
-        })}
-      </ScrollView>
+          </View>
+        )}
+      />
 
-      {/* Add Dataset Modal */}
-      <Modal visible={modalVisible} animationType="slide" transparent>
+      <Modal visible={modalVisible} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Add Nanoparticle Dataset</Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Ionicons name="close" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
+          <ScrollView contentContainerStyle={styles.modalScroll}>
+            <View style={styles.modalPanel}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Add Nanoparticle Dataset</Text>
+                <TouchableOpacity onPress={() => setModalVisible(false)}>
+                  <Ionicons name="close" size={22} color={COLORS.textSecondary} />
+                </TouchableOpacity>
+              </View>
 
-            <ScrollView style={{ maxHeight: 420 }}>
-              <Text style={styles.inputLabel}>Formulation Name *</Text>
+              <Text style={styles.label}>DATASET NAME</Text>
               <TextInput
-                style={styles.formInput}
-                value={newName}
-                onChangeText={setNewName}
-                placeholder="e.g. PEG-GNP HeLa"
+                style={styles.input}
+                value={name}
+                onChangeText={setName}
+                placeholder="e.g. Gold Nanoparticle In-Vitro Study"
                 placeholderTextColor={COLORS.textMuted}
               />
 
-              <Text style={styles.inputLabel}>Core Material</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-                {MATERIALS.map(m => (
+              <Text style={styles.label}>CORE MATERIAL</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                {MATERIALS.map((m) => (
                   <TouchableOpacity
                     key={m.id}
-                    style={[styles.miniChip, newMaterial === m.id && styles.miniChipActive]}
-                    onPress={() => setNewMaterial(m.id)}
+                    style={[styles.chip, coreMaterial === m.id && styles.chipActive]}
+                    onPress={() => setCoreMaterial(m.id)}
                   >
-                    <Text style={[styles.miniChipText, newMaterial === m.id && styles.miniChipTextActive]}>
-                      {m.id}
-                    </Text>
+                    <Text style={styles.chipText}>{m.name}</Text>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
 
-              <Text style={styles.inputLabel}>Target Cell Line</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-                {CELL_TYPES.map(c => (
+              <Text style={styles.label}>TYPE</Text>
+              <View style={styles.wrapRow}>
+                {NP_TYPES.map((t) => (
                   <TouchableOpacity
-                    key={c.id}
-                    style={[styles.miniChip, newCell === c.id && styles.miniChipActive]}
-                    onPress={() => setNewCell(c.id)}
+                    key={t}
+                    style={[styles.chip, npType === t && styles.chipActive]}
+                    onPress={() => setNpType(t)}
                   >
-                    <Text style={[styles.miniChipText, newCell === c.id && styles.miniChipTextActive]}>
-                      {c.id}
-                    </Text>
+                    <Text style={styles.chipText}>{t}</Text>
                   </TouchableOpacity>
                 ))}
-              </ScrollView>
+              </View>
 
-              <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Size (nm)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    value={newSize}
-                    onChangeText={setNewSize}
-                    keyboardType="numeric"
-                  />
+                  <Text style={styles.label}>SIZE (NM)</Text>
+                  <TextInput style={styles.input} value={sizeNm} onChangeText={setSizeNm} keyboardType="numeric" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Charge (mV)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    value={newCharge}
-                    onChangeText={setNewCharge}
-                    keyboardType="numeric"
-                  />
+                  <Text style={styles.label}>SURFACE CHARGE (MV)</Text>
+                  <TextInput style={styles.input} value={chargeMv} onChangeText={setChargeMv} keyboardType="numeric" />
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+              <Text style={styles.label}>CELL LINE</Text>
+              <TextInput style={styles.input} value={cellType} onChangeText={setCellType} placeholder="e.g. HeLa" placeholderTextColor={COLORS.textMuted} />
+
+              <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Observed Uptake (%)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    value={newUptake}
-                    onChangeText={setNewUptake}
-                    keyboardType="numeric"
-                  />
+                  <Text style={styles.label}>UPTAKE EFFICIENCY (%)</Text>
+                  <TextInput style={styles.input} value={uptake} onChangeText={setUptake} keyboardType="numeric" />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.inputLabel}>Toxicity Score (%)</Text>
-                  <TextInput
-                    style={styles.formInput}
-                    value={newToxicity}
-                    onChangeText={setNewToxicity}
-                    keyboardType="numeric"
-                  />
+                  <Text style={styles.label}>TOXICITY SCORE (0-100)</Text>
+                  <TextInput style={styles.input} value={toxicity} onChangeText={setToxicity} keyboardType="numeric" />
                 </View>
               </View>
 
-              <Text style={styles.inputLabel}>Notes</Text>
+              <Text style={styles.label}>NOTES & OBSERVATIONS</Text>
               <TextInput
-                style={[styles.formInput, { height: 60 }]}
-                value={newNotes}
-                onChangeText={setNewNotes}
-                placeholder="Experimental conditions, cell passaging..."
-                placeholderTextColor={COLORS.textMuted}
+                style={[styles.input, { minHeight: 64 }]}
+                value={notes}
+                onChangeText={setNotes}
                 multiline
+                placeholder="Thermodynamic wrapping comments..."
+                placeholderTextColor={COLORS.textMuted}
               />
-            </ScrollView>
 
-            <TouchableOpacity 
-              style={styles.saveBtn}
-              onPress={handleCreate}
-            >
-              <Text style={styles.saveBtnText}>Save Dataset Entry</Text>
-            </TouchableOpacity>
-          </View>
+              <View style={styles.modalActions}>
+                <GlassButton title="Cancel" onPress={() => setModalVisible(false)} />
+                <GlowCyanButton title="Save Dataset" onPress={handleCreate} style={{ flex: 1 }} />
+              </View>
+            </View>
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -310,212 +268,111 @@ export default function DatasetsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  topBar: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 10,
+  container: { flex: 1, backgroundColor: COLORS.background },
+  content: { padding: 18, paddingBottom: 100 },
+  heading: { fontSize: 24, fontWeight: '800', color: '#ffffff', marginBottom: 4 },
+  subheading: { fontSize: 14, color: COLORS.textSecondary, lineHeight: 20, marginBottom: 14 },
+  topBtns: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  panelTop: {
     backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.surfaceBorder,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingTop: 16,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.surfaceBorder,
   },
+  panelRowWrap: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 16,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+  },
+  panelEmpty: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 16,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+  },
+  panelBottom: {
+    backgroundColor: COLORS.surface,
+    height: 8,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    borderBottomWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+  },
+  emptyText: { color: COLORS.textSecondary, textAlign: 'center', paddingVertical: 20 },
   searchBox: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.surfaceLight,
-    paddingHorizontal: 12,
-    borderRadius: 10,
     gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: 8,
-    color: COLORS.text,
-    fontSize: 13,
-  },
-  csvBtn: {
-    backgroundColor: 'rgba(6, 182, 212, 0.15)',
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: COLORS.inputBg,
     borderWidth: 1,
-    borderColor: 'rgba(6, 182, 212, 0.3)',
-  },
-  addBtn: {
-    backgroundColor: COLORS.primary,
-    width: 40,
-    height: 40,
+    borderColor: COLORS.surfaceBorder,
     borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  listContent: {
-    padding: 16,
-    paddingBottom: 90,
-  },
-  countRow: {
+    paddingHorizontal: 12,
     marginBottom: 12,
   },
-  countText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
+  searchInput: { flex: 1, color: '#ffffff', paddingVertical: 10, fontSize: 13 },
+  rowItem: {
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.05)',
   },
-  boldText: {
-    color: COLORS.primary,
-    fontWeight: '700',
+  rowTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  rowTitle: { fontSize: 15, fontWeight: '700', color: '#ffffff', flex: 1 },
+  trashBtn: {
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
+    padding: 8,
+    borderRadius: 8,
   },
-  itemCard: {
+  badgesRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
+  typeText: { color: '#f1f5f9', fontSize: 12 },
+  metricsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  metricWhite: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)' },
+  modalScroll: { padding: 18, paddingTop: 40 },
+  modalPanel: {
     backgroundColor: COLORS.surface,
     borderRadius: 16,
-    padding: 16,
-    marginBottom: 12,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
   },
-  itemHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  itemTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.text,
-    marginBottom: 6,
-  },
-  tagRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  matBadge: {
-    backgroundColor: 'rgba(6, 182, 212, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  matText: {
-    fontSize: 10,
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  cellBadge: {
-    backgroundColor: 'rgba(99, 102, 241, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  cellText: {
-    fontSize: 10,
-    color: COLORS.secondary,
-    fontWeight: '700',
-  },
-  specsGrid: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surfaceLight,
+  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  modalTitle: { fontSize: 18, fontWeight: '800', color: '#ffffff' },
+  label: { color: COLORS.labelBlue, fontSize: 11, fontWeight: '700', marginTop: 12, marginBottom: 6 },
+  input: {
+    backgroundColor: COLORS.inputBg,
+    borderWidth: 1,
+    borderColor: COLORS.surfaceBorder,
     borderRadius: 10,
-    padding: 10,
-    justifyContent: 'space-between',
-  },
-  specBox: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  specLabel: {
-    fontSize: 9,
-    color: COLORS.textSecondary,
-    marginBottom: 2,
-  },
-  specVal: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  notesText: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    fontStyle: 'italic',
-    marginTop: 10,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: '80%',
-    borderWidth: 1,
-    borderColor: COLORS.surfaceBorder,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  inputLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-    marginTop: 8,
-  },
-  formInput: {
-    backgroundColor: COLORS.surfaceLight,
-    borderRadius: 8,
-    padding: 10,
-    color: COLORS.text,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: '#ffffff',
     fontSize: 13,
+  },
+  twoCol: { flexDirection: 'row', gap: 10 },
+  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: {
+    backgroundColor: COLORS.inputBg,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
-  },
-  miniChip: {
-    backgroundColor: COLORS.surfaceLight,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
     marginRight: 6,
-    borderWidth: 1,
-    borderColor: COLORS.surfaceBorder,
   },
-  miniChipActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: 'rgba(6, 182, 212, 0.15)',
-  },
-  miniChipText: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  miniChipTextActive: {
-    color: COLORS.primary,
-    fontWeight: '700',
-  },
-  saveBtn: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginTop: 16,
-  },
-  saveBtnText: {
-    color: '#000',
-    fontSize: 14,
-    fontWeight: '800',
-  },
+  chipActive: { backgroundColor: 'rgba(6, 182, 212, 0.2)', borderColor: COLORS.cyan },
+  chipText: { color: '#ffffff', fontSize: 12 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 18 },
 });

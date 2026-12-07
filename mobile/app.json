@@ -6,9 +6,9 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "primaryColor": "#06b6d4",
+    "primaryColor": "#6366f1",
     "splash": {
-      "backgroundColor": "#0a0f1d",
+      "backgroundColor": "#090d16",
       "resizeMode": "contain"
     },
     "ios": {
@@ -17,7 +17,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0a0f1d",
+        "backgroundColor": "#090d16",
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
       "package": "com.nanoanalyzer.app"

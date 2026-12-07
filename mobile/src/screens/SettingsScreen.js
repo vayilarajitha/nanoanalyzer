@@ -1,211 +1,131 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Switch, TextInput, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../constants/theme';
-import { resetToDefaults, clearHistory } from '../services/storage';
+import { getBackendUrl, setBackendUrl, pingBackend } from '../services/backend';
+import { syncAllFromPhpBackend, syncPublicStats } from '../services/storage';
+import { GlowCyanButton } from '../components/WebUI';
 
-export default function SettingsScreen() {
-  const handleReset = () => {
-    Alert.alert(
-      'Reset Library',
-      'Restore all default benchmark datasets and sample protocols?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Reset', 
-          style: 'destructive',
-          onPress: () => {
-            resetToDefaults();
-            Alert.alert('Restored', 'Default formulation library loaded.');
-          }
-        }
-      ]
-    );
-  };
+// Exact replica of settings.php (screenshot 15_settings.png)
+export default function SettingsScreen({ onBackendChange }) {
+  const [url, setUrl] = useState(getBackendUrl());
+  const [statusMsg, setStatusMsg] = useState('Ready');
 
-  const handleClearSims = () => {
+  const handleTestBackend = async () => {
+    await setBackendUrl(url);
+    const res = await pingBackend();
+    if (res.ok) {
+      await syncPublicStats();
+      await syncAllFromPhpBackend();
+    }
+    setStatusMsg(res.status.mode + (res.status.lastError ? ` (${res.status.lastError})` : ''));
+    onBackendChange && onBackendChange(res.ok);
     Alert.alert(
-      'Clear Simulation History',
-      'Remove cached simulation runs from device storage?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { 
-          text: 'Clear', 
-          style: 'destructive',
-          onPress: () => {
-            clearHistory();
-            Alert.alert('Cleared', 'Simulation history emptied.');
-          }
-        }
-      ]
+      res.ok ? 'Backend Connected' : 'Offline Fallback Active',
+      res.ok
+        ? `Connected to PHP backend at ${url}`
+        : `Could not reach ${url}. Deterministic local engine remains active.`
     );
   };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.heading}>App Configuration</Text>
-      <Text style={styles.subheading}>Self-contained offline simulation runtime</Text>
+      <Text style={styles.heading}>Application Settings</Text>
+      <Text style={styles.subheading}>Customize your simulation environment preferences.</Text>
 
-      {/* Engine Architecture Card */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="hardware-chip-outline" size={18} color={COLORS.primary} />
-          <Text style={styles.cardTitle}>Biophysical Engine Specifications</Text>
+      <View style={styles.glassPanel}>
+        <Text style={styles.cardTitle}>System Preferences</Text>
+
+        <View style={styles.prefRow}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.prefTitle}>Deterministic Algorithm Enforcement</Text>
+            <Text style={styles.prefDesc}>
+              Guarantee same input parameters yield exact same uptake calculations
+            </Text>
+          </View>
+          <Switch value={true} disabled trackColor={{ true: '#3b82f6' }} thumbColor="#ffffff" />
         </View>
 
-        <View style={styles.specRow}>
-          <Text style={styles.specKey}>Simulation Engine</Text>
-          <Text style={styles.specVal}>Deterministic Kinetic Model 2.0</Text>
+        <View style={styles.prefRow}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.prefTitle}>Floating AI Chatbot Persistence</Text>
+            <Text style={styles.prefDesc}>
+              Log all chat conversations into Supabase PostgreSQL chatbot_logs table
+            </Text>
+          </View>
+          <Switch value={true} disabled trackColor={{ true: '#3b82f6' }} thumbColor="#ffffff" />
         </View>
-        <View style={styles.specRow}>
-          <Text style={styles.specKey}>Kinetic Model</Text>
-          <Text style={styles.specVal}>Gaussian Peak (µ=45nm, σ=18nm)</Text>
-        </View>
-        <View style={styles.specRow}>
-          <Text style={styles.specKey}>Saturation Kinetics</Text>
-          <Text style={styles.specVal}>Michaelis-Menten (Km=2.5h)</Text>
-        </View>
-        <View style={styles.specRow}>
-          <Text style={styles.specKey}>Electrostatic Factor</Text>
-          <Text style={styles.specVal}>Zeta Potential Scalar (120mV)</Text>
-        </View>
-        <View style={styles.specRow}>
-          <Text style={styles.specKey}>Runtime Environment</Text>
-          <Text style={styles.specVal}>Expo Go • Pure React Native</Text>
+
+        <View style={[styles.prefRow, { borderBottomWidth: 0 }]}>
+          <View style={{ flex: 1, paddingRight: 10 }}>
+            <Text style={styles.prefTitle}>Automatic Database Auto-Migration</Text>
+            <Text style={styles.prefDesc}>
+              Cloud-native Supabase PostgreSQL database connection
+            </Text>
+          </View>
+          <Switch value={true} disabled trackColor={{ true: '#3b82f6' }} thumbColor="#ffffff" />
         </View>
       </View>
 
-      {/* Standalone Status */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="shield-checkmark-outline" size={18} color={COLORS.success} />
-          <Text style={styles.cardTitle}>Device Security & Privacy</Text>
-        </View>
-        <Text style={styles.infoText}>
-          All biophysical calculations, datasets, and experiment protocols run 100% locally on your device. No data is transmitted to external servers or cloud APIs.
+      <View style={styles.glassPanel}>
+        <Text style={styles.cardTitle}>PHP Backend Endpoint</Text>
+        <Text style={styles.prefDesc}>
+          Connect directly to your existing website PHP server (local XAMPP LAN IP or Render URL).
         </Text>
-      </View>
-
-      {/* Local Data Management */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="file-tray-full-outline" size={18} color={COLORS.warning} />
-          <Text style={styles.cardTitle}>Local Data Management</Text>
-        </View>
-
-        <TouchableOpacity style={styles.btnSecondary} onPress={handleClearSims}>
-          <Ionicons name="trash-bin-outline" size={16} color={COLORS.warning} />
-          <Text style={[styles.btnText, { color: COLORS.warning }]}>Clear Simulation History</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={[styles.btnSecondary, { marginTop: 10 }]} onPress={handleReset}>
-          <Ionicons name="refresh-outline" size={16} color={COLORS.primary} />
-          <Text style={[styles.btnText, { color: COLORS.primary }]}>Restore Benchmark Formulations</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* About Box */}
-      <View style={styles.aboutBox}>
-        <Text style={styles.aboutTitle}>NanoAnalyzer Mobile v2.0.0</Text>
-        <Text style={styles.aboutText}>
-          Nanoparticle Uptake & Drug Delivery Simulation Platform{'\n'}
-          Engineered for high-throughput biophysical modeling on Expo Go.
-        </Text>
+        <TextInput
+          style={styles.input}
+          value={url}
+          onChangeText={setUrl}
+          placeholder="https://nanoanalyzer.onrender.com"
+          placeholderTextColor={COLORS.textMuted}
+          autoCapitalize="none"
+        />
+        <Text style={styles.statusText}>Status: {statusMsg}</Text>
+        <GlowCyanButton
+          title="Save & Test Connection"
+          icon={<Ionicons name="pulse" size={16} color="#ffffff" />}
+          onPress={handleTestBackend}
+          style={{ marginTop: 12 }}
+        />
       </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    padding: 16,
-    paddingBottom: 90,
-  },
-  heading: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  subheading: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginBottom: 16,
-    marginTop: 2,
-  },
-  card: {
+  container: { flex: 1, backgroundColor: COLORS.background },
+  content: { padding: 18, paddingBottom: 100 },
+  heading: { fontSize: 25, fontWeight: '800', color: '#ffffff', marginBottom: 4 },
+  subheading: { fontSize: 14, color: COLORS.textSecondary, marginBottom: 18 },
+  glassPanel: {
     backgroundColor: COLORS.surface,
     borderRadius: 16,
-    padding: 16,
-    marginBottom: 14,
+    padding: 18,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
+    marginBottom: 18,
   },
-  cardHeader: {
+  cardTitle: { fontSize: 17, fontWeight: '700', color: '#ffffff', marginBottom: 10 },
+  prefRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  cardTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  specRow: {
-    flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.04)',
+    borderBottomColor: 'rgba(255,255,255,0.12)',
   },
-  specKey: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-  },
-  specVal: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  infoText: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    lineHeight: 18,
-  },
-  btnSecondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.surfaceLight,
-    paddingVertical: 12,
-    borderRadius: 10,
-    gap: 8,
+  prefTitle: { fontSize: 14, fontWeight: '600', color: '#ffffff', marginBottom: 3 },
+  prefDesc: { fontSize: 12, color: COLORS.textSecondary, lineHeight: 17 },
+  input: {
+    backgroundColor: COLORS.inputBg,
     borderWidth: 1,
     borderColor: COLORS.surfaceBorder,
-  },
-  btnText: {
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: '#ffffff',
     fontSize: 13,
-    fontWeight: '700',
+    marginTop: 12,
   },
-  aboutBox: {
-    alignItems: 'center',
-    marginTop: 10,
-    paddingVertical: 14,
-  },
-  aboutTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.textSecondary,
-    marginBottom: 4,
-  },
-  aboutText: {
-    fontSize: 11,
-    color: COLORS.textMuted,
-    textAlign: 'center',
-    lineHeight: 16,
-  },
+  statusText: { color: COLORS.cyan, fontSize: 12, marginTop: 8, fontWeight: '600' },
 });
