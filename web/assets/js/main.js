@@ -1,6 +1,6 @@
 /**
  * NanoAnalyzer Universal JavaScript Controller
- * Core interactions, floating AI chatbot engine & notification toasts
+ * Core interactions, Cloudflare Workers AI smart chatbot controller & notification toasts
  */
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -64,9 +64,18 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
-// Biophysical Intent Resolution Engine (Client-Side, Non-API)
+// Safe lightweight markdown formatting after escaping HTML
+function formatChatMarkdown(rawText) {
+  const escaped = escapeHtml(rawText || '');
+  return escaped
+    .replace(/`([^`]+)`/g, '<code class="chat-inline-code">$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+}
+
+// Offline Biophysical Fallback Resolver (used only on public pages or if Cloudflare AI is unavailable for general queries)
 function resolveBotResponse(userMsg) {
-  const msgLower = userMsg.toLowerCase();
+  const msgLower = (userMsg || '').toLowerCase();
 
   if (msgLower.includes('size') || msgLower.includes('optimal') || msgLower.includes('diameter')) {
     return "In thermodynamic receptor-mediated endocytosis models, 40nm to 50nm diameter nanoparticles exhibit optimal cellular wrapping enthalpy and maximum internalisation rates. Particles below 20nm diffuse out rapidly, while particles above 100nm experience kinetic steric hindrance.";
@@ -79,8 +88,382 @@ function resolveBotResponse(userMsg) {
   } else if (msgLower.includes('hela') || msgLower.includes('cancer') || msgLower.includes('cell')) {
     return "Cancerous cell lines such as HeLa and MDA-MB-231 feature overexpressed EGFR and transferrin receptors, exhibiting 30-60% higher baseline uptake rates compared to normal non-cancerous somatic cells (e.g. HEK293).";
   } else {
-    return "NanoBot Analysis: I have analyzed your inquiry regarding '" + escapeHtml(userMsg) + "'. Based on structural nanomedicine models, optimizing core material hydrophobic coating and maintaining a 45nm diameter maximizes therapeutic payload delivery.";
+    return "NanoBot Analysis: Based on structural nanomedicine models, optimizing core material coating and maintaining a 45nm diameter maximizes cellular uptake while keeping cytotoxicity low. Sign in to enable live Cloudflare AI analysis of your saved predictions.";
   }
+}
+
+function isPredictionPersonalQuery(text) {
+  const m = (text || '').toLowerCase();
+  const markers = ['my prediction', 'my uptake', 'highest uptake', 'highest predicted', 'my result', 'my simulation', 'my data', 'my chart', 'my dataset', 'my experiment', 'compare my'];
+  return markers.some(k => m.includes(k));
+}
+
+// Reusable NanoBot Chat Controller (shared by full-page chatbot.php and floating modal)
+function initNanoChatController(opts) {
+  const chatBody = document.getElementById(opts.bodyId);
+  const chatInput = document.getElementById(opts.inputId);
+  const sendBtn = document.getElementById(opts.sendBtnId);
+  const clearBtn = opts.clearBtnId ? document.getElementById(opts.clearBtnId) : null;
+  const statusText = opts.statusTextId ? document.getElementById(opts.statusTextId) : null;
+  const statusBadge = opts.statusBadgeId ? document.getElementById(opts.statusBadgeId) : null;
+
+  if (!chatBody || !chatInput || !sendBtn) return null;
+
+  let isSending = false;
+  let historyLoaded = false;
+
+  function scrollToBottom() {
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }
+
+  function createMessageRow(sender, content, timestamp = '') {
+    const row = document.createElement('div');
+    row.className = `chat-msg-row ${sender}`;
+
+    const avatar = document.createElement('div');
+    avatar.className = `chat-avatar ${sender}`;
+    avatar.innerHTML = sender === 'user' ? '<i class="bi bi-person-fill"></i>' : '<i class="bi bi-robot"></i>';
+
+    const msgWrap = document.createElement('div');
+    msgWrap.className = `chat-msg-wrap ${sender}`;
+
+    const bubble = document.createElement('div');
+    bubble.className = `chat-msg ${sender}`;
+    bubble.innerHTML = formatChatMarkdown(content);
+
+    msgWrap.appendChild(bubble);
+
+    if (timestamp) {
+      const timeEl = document.createElement('div');
+      timeEl.className = 'chat-msg-time';
+      timeEl.textContent = timestamp;
+      msgWrap.appendChild(timeEl);
+    }
+
+    if (sender === 'user') {
+      row.appendChild(msgWrap);
+      row.appendChild(avatar);
+    } else {
+      row.appendChild(avatar);
+      row.appendChild(msgWrap);
+    }
+
+    chatBody.appendChild(row);
+    scrollToBottom();
+    return { row, bubble, msgWrap };
+  }
+
+  function appendTypingIndicator() {
+    const row = document.createElement('div');
+    row.className = 'chat-msg-row bot';
+    row.innerHTML = `
+      <div class="chat-avatar bot"><i class="bi bi-robot"></i></div>
+      <div class="chat-msg bot typing-indicator">
+        <div class="typing-dot"></div>
+        <div class="typing-dot"></div>
+        <div class="typing-dot"></div>
+      </div>
+    `;
+    chatBody.appendChild(row);
+    scrollToBottom();
+    return row;
+  }
+
+  function renderWelcomeAndChips() {
+    chatBody.innerHTML = '';
+    createMessageRow('bot', opts.welcomeText);
+
+    if (Array.isArray(opts.chips) && opts.chips.length > 0) {
+      const chipsWrap = document.createElement('div');
+      chipsWrap.className = 'chat-suggestions';
+      opts.chips.forEach((chipText) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = opts.chipClass || 'chip-btn';
+        btn.textContent = chipText;
+        btn.addEventListener('click', function () {
+          chatInput.value = chipText;
+          handleSend();
+        });
+        chipsWrap.appendChild(btn);
+      });
+      chatBody.appendChild(chipsWrap);
+    }
+    scrollToBottom();
+  }
+
+  async function refreshStatus() {
+    try {
+      const res = await fetch('chatbot_api.php?action=status', { credentials: 'same-origin' });
+      if (res.status === 401) {
+        if (statusText) {
+          statusText.textContent = '● Sign in for live prediction AI';
+          statusText.className = 'text-amber font-semibold';
+        }
+        return;
+      }
+      const data = await res.json();
+      const providerLabel = 'Cloudflare AI';
+      const modelLabel = data.short_model || data.model || 'llama-3.2-3b-instruct';
+      const online = Boolean(data.ai_online);
+
+      if (online && data.model_available) {
+        if (data.error) {
+          if (statusText) {
+            statusText.textContent = `● ${providerLabel} Rate Limited`;
+            statusText.className = 'text-amber font-semibold';
+          }
+          if (statusBadge) {
+            statusBadge.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> ${providerLabel} Limit Reached`;
+            statusBadge.className = 'badge badge-tech rose px-3 py-2';
+          }
+        } else {
+          if (statusText) {
+            statusText.textContent = `● ${providerLabel} Online · ${modelLabel}`;
+            statusText.className = 'text-emerald font-semibold';
+          }
+          if (statusBadge) {
+            statusBadge.innerHTML = `<i class="bi bi-cpu-fill me-1"></i> ${providerLabel} Active (${escapeHtml(modelLabel)})`;
+            statusBadge.className = 'badge badge-tech emerald px-3 py-2';
+          }
+        }
+      } else {
+        if (statusText) {
+          statusText.textContent = '● Cloudflare AI Unavailable (Check Render env vars)';
+          statusText.className = 'text-rose font-semibold';
+        }
+        if (statusBadge) {
+          statusBadge.innerHTML = `<i class="bi bi-wifi-off me-1"></i> ${providerLabel} Offline`;
+          statusBadge.className = 'badge badge-tech rose px-3 py-2';
+        }
+      }
+    } catch (e) {
+      if (statusText) {
+        statusText.textContent = '● Connection check unavailable';
+        statusText.className = 'text-muted font-semibold';
+      }
+    }
+  }
+
+  async function loadHistory() {
+    if (historyLoaded) return;
+    try {
+      const res = await fetch('chatbot_api.php?action=history', { credentials: 'same-origin' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok && Array.isArray(data.history) && data.history.length > 0) {
+        chatBody.innerHTML = '';
+        createMessageRow('bot', opts.welcomeText);
+        data.history.forEach((item) => {
+          createMessageRow('user', item.user_message, item.created_at || '');
+          createMessageRow('bot', item.bot_response, item.created_at || '');
+        });
+      }
+      historyLoaded = true;
+    } catch (e) {
+      // Keep welcome message on failure
+    }
+  }
+
+  async function handleClear() {
+    if (isSending) return;
+    try {
+      const res = await fetch('chatbot_api.php?action=clear', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'clear' })
+      });
+      if (res.ok) {
+        renderWelcomeAndChips();
+        showToast('Conversation history cleared.', 'success');
+      } else {
+        renderWelcomeAndChips();
+      }
+    } catch (e) {
+      renderWelcomeAndChips();
+    }
+  }
+
+  async function handleSend() {
+    if (isSending) return;
+    const text = chatInput.value.trim();
+    if (!text) return;
+
+    isSending = true;
+    sendBtn.disabled = true;
+    createMessageRow('user', text);
+    chatInput.value = '';
+
+    const typingRow = appendTypingIndicator();
+
+    try {
+      const response = await fetch('chatbot_api.php?action=send', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text, stream: true })
+      });
+
+      const contentType = response.headers.get('Content-Type') || '';
+
+      // Handle unauthenticated (401) or JSON error response
+      if (!contentType.includes('text/event-stream')) {
+        typingRow.remove();
+        let data = null;
+        try {
+          data = await response.json();
+        } catch (parseErr) {
+          data = null;
+        }
+
+        if (response.status === 401) {
+          if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+            createMessageRow('bot', resolveBotResponse(text));
+          } else {
+            createMessageRow('bot', 'Please sign in to your NanoAnalyzer account to use the NanoBot AI Assistant and analyze your saved predictions.');
+          }
+        } else if (data && data.ok && data.reply) {
+          createMessageRow('bot', data.reply, data.created_at || '');
+        } else {
+          const errMsg = (data && data.error) ? data.error : 'Unable to get a response from the AI service.';
+          if (data && data.rate_limited) {
+            createMessageRow('bot', errMsg);
+          } else if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+            createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+          } else {
+            createMessageRow('bot', errMsg);
+          }
+        }
+        return;
+      }
+
+      // Stream SSE chunks incrementally
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let sseBuffer = '';
+      let fullText = '';
+      let botRowObj = null;
+      let receivedError = false;
+
+      const processSseEvent = (rawBlock) => {
+        const lines = rawBlock.split('\n');
+        let eventName = 'message';
+        let dataLines = [];
+        lines.forEach((line) => {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        });
+        if (dataLines.length === 0) return;
+
+        let payload = null;
+        try {
+          payload = JSON.parse(dataLines.join('\n'));
+        } catch (e) {
+          return;
+        }
+
+        if (eventName === 'delta' && payload.delta) {
+          if (!botRowObj) {
+            typingRow.remove();
+            botRowObj = createMessageRow('bot', '');
+          }
+          fullText += payload.delta;
+          botRowObj.bubble.innerHTML = formatChatMarkdown(fullText);
+          scrollToBottom();
+        } else if (eventName === 'error') {
+          receivedError = true;
+          typingRow.remove();
+          const errText = payload.error || 'AI service is currently unavailable.';
+          if (payload.rate_limited) {
+            createMessageRow('bot', errText);
+          } else if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+            createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+          } else if (botRowObj) {
+            botRowObj.bubble.innerHTML = formatChatMarkdown(fullText + '\n\n' + errText);
+          } else {
+            createMessageRow('bot', errText);
+          }
+          refreshStatus();
+        } else if (eventName === 'done') {
+          if (typingRow.parentNode) typingRow.remove();
+          if (!botRowObj && payload.reply) {
+            botRowObj = createMessageRow('bot', payload.reply, payload.created_at || '');
+          } else if (botRowObj && payload.created_at) {
+            const timeEl = document.createElement('div');
+            timeEl.className = 'chat-msg-time';
+            timeEl.textContent = payload.created_at;
+            botRowObj.msgWrap.appendChild(timeEl);
+          }
+          scrollToBottom();
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let sepIdx;
+        while ((sepIdx = sseBuffer.indexOf('\n\n')) !== -1) {
+          const block = sseBuffer.slice(0, sepIdx).trim();
+          sseBuffer = sseBuffer.slice(sepIdx + 2);
+          if (block) processSseEvent(block);
+        }
+      }
+
+      if (sseBuffer.trim()) {
+        processSseEvent(sseBuffer.trim());
+      }
+
+      if (!receivedError && !botRowObj && fullText === '') {
+        typingRow.remove();
+        createMessageRow('bot', 'No response received from the AI service. Please try again.');
+      }
+    } catch (err) {
+      if (typingRow.parentNode) typingRow.remove();
+      if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+        createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+      } else {
+        createMessageRow('bot', 'Network or server error communicating with NanoBot AI. Please try again.');
+      }
+    } finally {
+      isSending = false;
+      sendBtn.disabled = false;
+      chatInput.focus();
+      scrollToBottom();
+    }
+  }
+
+  sendBtn.addEventListener('click', handleSend);
+  chatInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  });
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', handleClear);
+  }
+
+  if (opts.chipSelector) {
+    document.querySelectorAll(opts.chipSelector).forEach((chip) => {
+      chip.addEventListener('click', function () {
+        chatInput.value = this.innerText.trim();
+        handleSend();
+      });
+    });
+  }
+
+  refreshStatus();
+  if (opts.autoLoadHistory) {
+    loadHistory();
+  }
+
+  return { loadHistory, refreshStatus, handleClear };
 }
 
 // Floating AI Chatbot Controller
@@ -88,15 +471,34 @@ function initChatbot() {
   const toggleBtn = document.getElementById('chatbot-toggle-btn');
   const chatModal = document.getElementById('chatbot-modal');
   const closeBtn = document.getElementById('chatbot-close-btn');
-  const sendBtn = document.getElementById('chatbot-send-btn');
   const chatInput = document.getElementById('chatbot-input');
-  const chatBody = document.getElementById('chat-body');
 
   if (!toggleBtn || !chatModal) return;
+
+  const controller = initNanoChatController({
+    bodyId: 'chat-body',
+    inputId: 'chatbot-input',
+    sendBtnId: 'chatbot-send-btn',
+    clearBtnId: 'chatbot-clear-btn',
+    statusTextId: 'chatbot-ai-status',
+    chipSelector: '#chatbot-modal .chip-btn',
+    welcomeText: 'Greetings! I am NanoBot, connected to your NanoAnalyzer predictions and scientific knowledge engine. Ask me about nanomedicine, app workflows, or your simulation results!',
+    chips: [
+      'Optimal size for HeLa?',
+      'Which run had my highest uptake?',
+      'Explain my chart data',
+      'Endocytosis pathways'
+    ],
+    chipClass: 'chip-btn',
+    autoLoadHistory: false,
+    allowOfflineFallback: true
+  });
 
   toggleBtn.addEventListener('click', function () {
     chatModal.classList.toggle('open');
     if (chatModal.classList.contains('open')) {
+      controller?.loadHistory();
+      controller?.refreshStatus();
       chatInput?.focus();
     }
   });
@@ -106,66 +508,6 @@ function initChatbot() {
       chatModal.classList.remove('open');
     });
   }
-
-  function handleSend() {
-    const text = chatInput.value.trim();
-    if (!text) return;
-
-    appendChatMessage(escapeHtml(text), 'user');
-    chatInput.value = '';
-
-    // Show typing indicator
-    const typingElem = showTypingIndicator();
-
-    // Deterministic Non-API Biophysical Response
-    setTimeout(() => {
-      typingElem.remove();
-      const reply = resolveBotResponse(text);
-      appendChatMessage(reply, 'bot');
-    }, 350);
-  }
-
-  if (sendBtn) sendBtn.addEventListener('click', handleSend);
-  if (chatInput) {
-    chatInput.addEventListener('keypress', function (e) {
-      if (e.key === 'Enter') handleSend();
-    });
-  }
-
-  // Suggestion Chips
-  document.querySelectorAll('.chip-btn').forEach(chip => {
-    chip.addEventListener('click', function () {
-      if (chatInput) {
-        chatInput.value = this.innerText;
-        handleSend();
-      }
-    });
-  });
-}
-
-function appendChatMessage(msg, sender) {
-  const chatBody = document.getElementById('chat-body');
-  if (!chatBody) return;
-
-  const msgDiv = document.createElement('div');
-  msgDiv.className = `chat-msg ${sender}`;
-  msgDiv.innerHTML = msg;
-  chatBody.appendChild(msgDiv);
-  chatBody.scrollTop = chatBody.scrollHeight;
-}
-
-function showTypingIndicator() {
-  const chatBody = document.getElementById('chat-body');
-  const typingDiv = document.createElement('div');
-  typingDiv.className = 'chat-msg bot typing-indicator';
-  typingDiv.innerHTML = `
-    <div class="typing-dot"></div>
-    <div class="typing-dot"></div>
-    <div class="typing-dot"></div>
-  `;
-  chatBody.appendChild(typingDiv);
-  chatBody.scrollTop = chatBody.scrollHeight;
-  return typingDiv;
 }
 
 // Print Report PDF helper

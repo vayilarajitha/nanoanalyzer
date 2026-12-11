@@ -466,6 +466,102 @@ p, .lead, span, div, td, th {
   border-top: 1px solid var(--border-color);
 }
 
+/* Enhanced Ollama Smart Chatbot Message Rows, Avatars & Responsive Layout */
+.page-chat-container {
+  min-height: 540px;
+  height: calc(100vh - 210px);
+}
+
+.chat-msg-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.55rem;
+  width: 100%;
+}
+
+.chat-msg-row.user {
+  justify-content: flex-end;
+}
+
+.chat-msg-row.bot {
+  justify-content: flex-start;
+}
+
+.chat-avatar {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+}
+
+.chat-avatar.bot {
+  background: rgba(6, 182, 212, 0.2);
+  color: var(--cyan);
+  border: 1px solid rgba(6, 182, 212, 0.45);
+}
+
+.chat-avatar.user {
+  background: rgba(99, 102, 241, 0.25);
+  color: #c7d2fe;
+  border: 1px solid rgba(99, 102, 241, 0.5);
+}
+
+.chat-msg-wrap {
+  display: flex;
+  flex-direction: column;
+  max-width: 82%;
+}
+
+.chat-msg-wrap.user {
+  align-items: flex-end;
+}
+
+.chat-msg-wrap.bot {
+  align-items: flex-start;
+}
+
+.chat-msg-wrap .chat-msg {
+  max-width: 100%;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.chat-msg-time {
+  font-size: 0.66rem;
+  color: #94a3b8;
+  margin-top: 0.2rem;
+  padding: 0 0.25rem;
+}
+
+.chat-inline-code {
+  background: rgba(15, 23, 42, 0.9);
+  color: #67e8f9;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.82em;
+}
+
+@media (max-width: 767.98px) {
+  #chatbot-floating-wrapper {
+    bottom: 14px;
+    right: 14px;
+  }
+  #chatbot-modal {
+    width: calc(100vw - 28px);
+    height: 72vh;
+    max-height: 520px;
+    right: 0;
+  }
+  .page-chat-container {
+    height: calc(100vh - 230px);
+    min-height: 460px;
+  }
+}
+
 /* Semantic Readability Classes for Dark Theme */
 .parameter-label, .result-label {
   color: #93c5fd !important; /* Bright cyan-blue for labels */

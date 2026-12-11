@@ -12,54 +12,67 @@ include __DIR__ . '/includes/header.php';
   <div id="page-content-wrapper">
     <?php include __DIR__ . '/includes/navbar.php'; ?>
 
-    <div class="container-fluid p-4">
+    <div class="container-fluid p-3 p-md-4">
       <div class="d-flex flex-wrap align-items-center justify-content-between mb-4 gap-3">
         <div>
           <h2 class="text-white fw-bold mb-1">NanoBot AI Research Assistant</h2>
-          <p class="text-muted mb-0">Biophysical simulation guidance, nanoparticle endocytosis pathways, and toxicity modeling.</p>
+          <p class="text-muted mb-0">Cloudflare Workers AI biomedical intelligence, NanoAnalyzer guidance, and live prediction data analysis.</p>
         </div>
-        <span class="badge badge-tech emerald px-3 py-2"><i class="bi bi-robot me-1"></i> Biophysical Engine Online</span>
+        <span id="page-ai-badge" class="badge badge-tech cyan px-3 py-2">
+          <i class="bi bi-cpu me-1"></i> Checking Cloudflare AI...
+        </span>
       </div>
 
       <div class="row justify-content-center">
-        <div class="col-lg-10 col-xl-8">
-          <div class="glass-panel d-flex flex-column" style="min-height: 550px; height: 70vh;">
-            
+        <div class="col-12 col-xl-10">
+          <div class="glass-panel d-flex flex-column page-chat-container">
+
             <!-- Chat Header -->
-            <div class="p-3 border-bottom border-secondary d-flex align-items-center justify-content-between">
+            <div class="p-3 border-bottom border-secondary d-flex flex-wrap align-items-center justify-content-between gap-2">
               <div class="d-flex align-items-center gap-3">
-                <div class="rounded-circle p-2 d-flex align-items-center justify-content-center" style="width:40px; height:40px; background:var(--cyan);">
+                <div class="rounded-circle p-2 d-flex align-items-center justify-content-center" style="width:42px; height:42px; background:var(--cyan);">
                   <i class="bi bi-robot text-dark fs-5"></i>
                 </div>
                 <div>
-                  <h6 class="mb-0 text-white font-bold">NanoBot Biomedical Specialist</h6>
-                  <small class="text-emerald font-semibold">● Instant Offline-Capable Engine | Non-API</small>
+                  <h6 class="mb-0 text-white font-bold">NanoBot Biomedical &amp; Prediction Specialist</h6>
+                  <small id="page-ai-status" class="text-emerald font-semibold">● Connecting to AI Engine...</small>
                 </div>
               </div>
-              <button class="btn btn-sm btn-glass" onclick="clearPageChat()"><i class="bi bi-arrow-counterclockwise me-1"></i> Clear</button>
+              <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-glass" id="page-chat-clear">
+                  <i class="bi bi-trash3 me-1"></i> Clear Chat
+                </button>
+              </div>
             </div>
 
             <!-- Chat Message List -->
-            <div class="flex-grow-1 p-4 overflow-auto" id="page-chat-body" style="background: rgba(15, 23, 42, 0.4);">
-              <div class="chat-msg bot mb-3">
-                Greetings! I am NanoBot, your AI specialist in nanoparticle cellular uptake kinetics and drug delivery optimization. How can I assist your biophysical analysis today?
+            <div class="flex-grow-1 p-3 p-md-4 overflow-auto d-flex flex-column gap-3" id="page-chat-body" style="background: rgba(9, 13, 22, 0.72);">
+              <div class="chat-msg-row bot">
+                <div class="chat-avatar bot"><i class="bi bi-robot"></i></div>
+                <div class="chat-msg bot">
+                  Greetings! I am NanoBot, your AI specialist connected directly to your NanoAnalyzer database. I can answer nanoparticle science questions, guide you through NanoAnalyzer, and analyze your actual simulation predictions, cytotoxicity scores, and charts.
+                </div>
               </div>
 
-              <div class="mb-3 d-flex flex-wrap gap-2" id="page-chat-chips">
-                <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Optimal size for HeLa?</button>
-                <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Surface charge effects?</button>
-                <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Endocytosis pathways</button>
-                <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Toxicity limits</button>
+              <div class="d-flex flex-wrap gap-2" id="page-chat-chips">
+                <button type="button" class="chip-btn page-chip-btn">Which of my predictions has the highest uptake?</button>
+                <button type="button" class="chip-btn page-chip-btn">Analyze my cytotoxicity results &amp; charts</button>
+                <button type="button" class="chip-btn page-chip-btn">Optimal size for HeLa cellular uptake?</button>
+                <button type="button" class="chip-btn page-chip-btn">Explain NanoAnalyzer prediction methodology</button>
               </div>
             </div>
 
             <!-- Chat Input Footer -->
-            <div class="p-3 border-top border-secondary">
+            <div class="p-3 border-top border-secondary" style="background: rgba(15, 23, 42, 0.9);">
               <div class="input-group">
-                <input type="text" id="page-chat-input" class="form-control bg-dark text-white border-secondary" placeholder="Ask NanoBot about nanoparticle size, charge, pathways, or cell lines..." autocomplete="off">
-                <button class="btn btn-glow-cyan" id="page-chat-send" onclick="handlePageSend()">
+                <input type="text" id="page-chat-input" class="form-control bg-dark text-white border-secondary" placeholder="Ask about nanoparticle science, NanoAnalyzer features, or your saved prediction results..." autocomplete="off">
+                <button class="btn btn-glow-cyan px-4" id="page-chat-send" type="button">
                   <i class="bi bi-send-fill me-1"></i> Send
                 </button>
+              </div>
+              <div class="d-flex justify-content-between align-items-center mt-2 px-1">
+                <small class="text-muted" style="font-size:0.75rem;">Press <kbd class="bg-dark border border-secondary">Enter</kbd> to send &bull; Grounded in your authenticated Supabase/SQLite records</small>
+                <small id="page-chat-hint" class="text-cyan" style="font-size:0.75rem;"></small>
               </div>
             </div>
 
@@ -72,66 +85,28 @@ include __DIR__ . '/includes/header.php';
 </div>
 
 <script>
-function sendPrompt(text) {
-  const input = document.getElementById('page-chat-input');
-  if (input) {
-    input.value = text;
-    handlePageSend();
+document.addEventListener('DOMContentLoaded', function () {
+  if (typeof initNanoChatController === 'function') {
+    initNanoChatController({
+      bodyId: 'page-chat-body',
+      inputId: 'page-chat-input',
+      sendBtnId: 'page-chat-send',
+      clearBtnId: 'page-chat-clear',
+      statusTextId: 'page-ai-status',
+      statusBadgeId: 'page-ai-badge',
+      chipSelector: '.page-chip-btn',
+      welcomeText: 'Greetings! I am NanoBot, your AI specialist connected directly to your NanoAnalyzer database. I can answer nanoparticle science questions, guide you through NanoAnalyzer, and analyze your actual simulation predictions, cytotoxicity scores, and charts.',
+      chips: [
+        'Which of my predictions has the highest uptake?',
+        'Analyze my cytotoxicity results & charts',
+        'Optimal size for HeLa cellular uptake?',
+        'Explain NanoAnalyzer prediction methodology'
+      ],
+      chipClass: 'chip-btn page-chip-btn',
+      autoLoadHistory: true,
+      allowOfflineFallback: false
+    });
   }
-}
-
-function handlePageSend() {
-  const input = document.getElementById('page-chat-input');
-  const chatBody = document.getElementById('page-chat-body');
-  if (!input || !chatBody) return;
-
-  const text = input.value.trim();
-  if (!text) return;
-
-  // Append user message
-  const userDiv = document.createElement('div');
-  userDiv.className = 'chat-msg user mb-3';
-  userDiv.textContent = text;
-  chatBody.appendChild(userDiv);
-  input.value = '';
-
-  // Append typing indicator
-  const typingDiv = document.createElement('div');
-  typingDiv.className = 'chat-msg bot typing-indicator mb-3';
-  typingDiv.innerHTML = '<div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div>';
-  chatBody.appendChild(typingDiv);
-  chatBody.scrollTop = chatBody.scrollHeight;
-
-  // Resolve response
-  setTimeout(() => {
-    typingDiv.remove();
-    const botDiv = document.createElement('div');
-    botDiv.className = 'chat-msg bot mb-3';
-    botDiv.textContent = resolveBotResponse(text);
-    chatBody.appendChild(botDiv);
-    chatBody.scrollTop = chatBody.scrollHeight;
-  }, 350);
-}
-
-function clearPageChat() {
-  const chatBody = document.getElementById('page-chat-body');
-  if (chatBody) {
-    chatBody.innerHTML = `
-      <div class="chat-msg bot mb-3">
-        Greetings! I am NanoBot, your AI specialist in nanoparticle cellular uptake kinetics and drug delivery optimization. How can I assist your biophysical analysis today?
-      </div>
-      <div class="mb-3 d-flex flex-wrap gap-2">
-        <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Optimal size for HeLa?</button>
-        <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Surface charge effects?</button>
-        <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Endocytosis pathways</button>
-        <button class="chip-btn btn btn-sm btn-glass text-cyan" onclick="sendPrompt(this.innerText)">Toxicity limits</button>
-      </div>
-    `;
-  }
-}
-
-document.getElementById('page-chat-input')?.addEventListener('keypress', function(e) {
-  if (e.key === 'Enter') handlePageSend();
 });
 </script>
 
