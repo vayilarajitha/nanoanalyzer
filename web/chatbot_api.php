@@ -25,44 +25,58 @@ $user_id = get_current_user_id();
 $session_id = session_id() ?: ('usr-' . substr(md5((string)$user_id), 0, 12));
 
 /**
- * Parse single CLOUDFLARE_CONFIG environment variable into account_id, token, and model.
+ * Log chatbot API failures cleanly to server stderr/Render logs without ever exposing secrets.
+ */
+function log_chatbot_api_error($stage, $detail, $cfg = [], $http_code = 0, $curl_errno = 0) {
+    $safe_detail = (string)$detail;
+    if (!empty($cfg['token'])) {
+        $safe_detail = str_replace($cfg['token'], '[REDACTED_TOKEN]', $safe_detail);
+    }
+    if (!empty($cfg['account_id'])) {
+        $safe_detail = str_replace($cfg['account_id'], '[REDACTED_ACCOUNT]', $safe_detail);
+    }
+    $safe_model = (string)($cfg['model'] ?? 'unknown');
+    $msg = sprintf(
+        '[NanoBot Cloudflare AI] stage=%s model=%s http=%d curl_errno=%d detail=%s',
+        $stage,
+        $safe_model,
+        (int)$http_code,
+        (int)$curl_errno,
+        substr($safe_detail, 0, 300)
+    );
+    @error_log($msg);
+}
+
+/**
+ * Parse optional CLOUDFLARE_CONFIG fallback string into account_id, token, and model.
  * Supported formats:
- *   1. JSON: {"account_id":"...","api_token":"...","model":"@cf/meta/llama-3.2-3b-instruct"}
- *   2. Pipe-delimited: <account_id>|<api_token>|<model> (model optional)
+ *   1. JSON: {"account_id":"...","api_token":"...","model":"@cf/google/gemma-4-26b-a4b-it"}
+ *   2. Pipe-delimited: <account_id>|<api_token>|<model>
  *   3. Key-value pairs: account_id=...;api_token=...;model=...
  */
 function parse_cloudflare_config_value($raw) {
     $raw = trim((string)$raw);
     $account_id = '';
     $token = '';
-    $model = '@cf/meta/llama-3.2-3b-instruct';
+    $model = '';
 
     if ($raw === '') {
         return [$account_id, $token, $model];
     }
 
-    // 1. JSON format
     if (substr($raw, 0, 1) === '{') {
         $decoded = json_decode($raw, true);
         if (is_array($decoded)) {
             $account_id = trim((string)($decoded['account_id'] ?? $decoded['accountId'] ?? $decoded['CLOUDFLARE_ACCOUNT_ID'] ?? ''));
             $token      = trim((string)($decoded['api_token'] ?? $decoded['apiToken'] ?? $decoded['token'] ?? $decoded['CLOUDFLARE_API_TOKEN'] ?? ''));
-            $m          = trim((string)($decoded['model'] ?? $decoded['ai_model'] ?? $decoded['CLOUDFLARE_AI_MODEL'] ?? ''));
-            if ($m !== '') {
-                $model = $m;
-            }
+            $model      = trim((string)($decoded['model'] ?? $decoded['ai_model'] ?? $decoded['CLOUDFLARE_AI_MODEL'] ?? ''));
         }
     } elseif (strpos($raw, '|') !== false && strpos($raw, '=') === false) {
-        // 2. Pipe-delimited format: account_id|api_token|model
         $parts = explode('|', $raw, 3);
         $account_id = trim((string)($parts[0] ?? ''));
         $token      = trim((string)($parts[1] ?? ''));
-        $m          = trim((string)($parts[2] ?? ''));
-        if ($m !== '') {
-            $model = $m;
-        }
+        $model      = trim((string)($parts[2] ?? ''));
     } else {
-        // 3. Key-value format (semicolon, comma, or ampersand separated)
         $pairs = preg_split('/[;&,]+/', $raw);
         if (is_array($pairs)) {
             foreach ($pairs as $pair) {
@@ -77,31 +91,53 @@ function parse_cloudflare_config_value($raw) {
                 } elseif (in_array($k, ['api_token', 'apitoken', 'token', 'cloudflare_api_token'], true)) {
                     $token = $v;
                 } elseif (in_array($k, ['model', 'ai_model', 'cloudflare_ai_model'], true)) {
-                    if ($v !== '') {
-                        $model = $v;
-                    }
+                    $model = $v;
                 }
             }
         }
     }
 
-    // Filter unconfigured placeholder values
-    if ($account_id === 'YOUR_CLOUDFLARE_ACCOUNT_ID') {
-        $account_id = '';
-    }
-    if ($token === 'YOUR_CLOUDFLARE_API_TOKEN') {
-        $token = '';
-    }
-
-    return [$account_id, $token, ltrim($model, '/')];
+    return [$account_id, $token, $model];
 }
 
 /**
- * Resolve Cloudflare Workers AI configuration strictly from the single CLOUDFLARE_CONFIG env var.
+ * Resolve Cloudflare Workers AI configuration from Render environment variables
+ * (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, CLOUDFLARE_AI_MODEL),
+ * with optional fallback to combined CLOUDFLARE_CONFIG if provided.
  */
 function get_cloudflare_ai_config() {
-    $raw_config = env('CLOUDFLARE_CONFIG') ?: '';
-    list($cf_account, $cf_token, $cf_model) = parse_cloudflare_config_value($raw_config);
+    $cf_account = trim((string)(env('CLOUDFLARE_ACCOUNT_ID') ?: ''));
+    $cf_token   = trim((string)(env('CLOUDFLARE_API_TOKEN') ?: ''));
+    $cf_model   = trim((string)(env('CLOUDFLARE_AI_MODEL') ?: ''));
+
+    // Optional fallback to combined CLOUDFLARE_CONFIG if discrete variables are absent
+    if ($cf_account === '' || $cf_token === '' || $cf_model === '') {
+        $raw_config = env('CLOUDFLARE_CONFIG') ?: '';
+        if ($raw_config !== '') {
+            list($cfg_account, $cfg_token, $cfg_model) = parse_cloudflare_config_value($raw_config);
+            if ($cf_account === '' && $cfg_account !== '') {
+                $cf_account = $cfg_account;
+            }
+            if ($cf_token === '' && $cfg_token !== '') {
+                $cf_token = $cfg_token;
+            }
+            if ($cf_model === '' && $cfg_model !== '') {
+                $cf_model = $cfg_model;
+            }
+        }
+    }
+
+    // Filter unconfigured placeholder values
+    if ($cf_account === 'YOUR_CLOUDFLARE_ACCOUNT_ID') {
+        $cf_account = '';
+    }
+    if ($cf_token === 'YOUR_CLOUDFLARE_API_TOKEN') {
+        $cf_token = '';
+    }
+    if ($cf_model === '') {
+        $cf_model = '@cf/google/gemma-4-26b-a4b-it';
+    }
+    $cf_model = ltrim($cf_model, '/');
 
     $cf_base = 'https://api.cloudflare.com/client/v4';
 
@@ -173,10 +209,11 @@ function check_cloudflare_ai_status($cfg) {
     }
 
     if ($cfg['account_id'] === '' || $cfg['token'] === '') {
+        log_chatbot_api_error('status', 'Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN', $cfg);
         return [
             'online' => false,
             'model_available' => false,
-            'error' => 'Cloudflare Workers AI configuration (CLOUDFLARE_CONFIG) is missing or invalid in Render Environment Variables.'
+            'error' => 'Cloudflare Workers AI credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN) are missing in Render Environment Variables.'
         ];
     }
 
@@ -198,6 +235,7 @@ function check_cloudflare_ai_status($cfg) {
     curl_close($ch);
 
     if ($errno !== 0) {
+        log_chatbot_api_error('status', $err ?: 'Network error', $cfg, $http_code, $errno);
         return [
             'online' => false,
             'model_available' => false,
@@ -206,6 +244,7 @@ function check_cloudflare_ai_status($cfg) {
     }
 
     if ($http_code === 401 || $http_code === 403) {
+        log_chatbot_api_error('status', 'Authentication/permission failure', $cfg, $http_code, $errno);
         return [
             'online' => false,
             'model_available' => false,
@@ -214,6 +253,7 @@ function check_cloudflare_ai_status($cfg) {
     }
 
     if ($http_code === 429) {
+        log_chatbot_api_error('status', 'Rate limit or daily neuron quota reached', $cfg, $http_code, $errno);
         return [
             'online' => true,
             'model_available' => true,
@@ -229,6 +269,7 @@ function check_cloudflare_ai_status($cfg) {
         ];
     }
 
+    log_chatbot_api_error('status', 'Unexpected HTTP status from Cloudflare status endpoint', $cfg, $http_code, $errno);
     return [
         'online' => false,
         'model_available' => false,
@@ -513,7 +554,7 @@ function format_cloudflare_error($http_code, $raw_body, $curl_err) {
         return [429, "Cloudflare Workers AI free-tier rate limit or daily 10,000-Neuron limit reached. Please wait briefly or try again after the daily UTC reset."];
     }
     if ($http_code === 401 || $http_code === 403) {
-        return [502, "Cloudflare Workers AI authentication failed. Please verify account_id and api_token in CLOUDFLARE_CONFIG on Render."];
+        return [502, "Cloudflare Workers AI authentication failed. Please verify CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Render Environment Variables."];
     }
     $detail = $cf_msg !== '' ? $cf_msg : "HTTP {$http_code}";
     return [502, "Cloudflare Workers AI error ({$detail})."];
@@ -525,6 +566,9 @@ function extract_cloudflare_reply($decoded) {
     }
     if (isset($decoded['result']['response'])) {
         return trim((string)$decoded['result']['response']);
+    }
+    if (isset($decoded['result']['choices'][0]['message']['content'])) {
+        return trim((string)$decoded['result']['choices'][0]['message']['content']);
     }
     if (isset($decoded['choices'][0]['message']['content'])) {
         return trim((string)$decoded['choices'][0]['message']['content']);
@@ -645,7 +689,8 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $intent = classify_chat_intent($message);
 
     if ($cfg['account_id'] === '' || $cfg['token'] === '') {
-        $err = 'Cloudflare Workers AI configuration (CLOUDFLARE_CONFIG) is missing or invalid in Render Environment Variables.';
+        log_chatbot_api_error('send', 'Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN', $cfg);
+        $err = 'Cloudflare Workers AI credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN) are missing in Render Environment Variables.';
         if ($stream_mode) {
             start_sse_headers();
             emit_sse_event('error', [
@@ -682,7 +727,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         'messages'    => $messages,
         'stream'      => $stream_mode,
         'temperature' => 0.3,
-        'max_tokens'  => 750,
+        'max_tokens'  => 1024,
     ]);
 
     $headers = [
@@ -770,11 +815,14 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($cf_stream_err !== null) {
                 $friendly = "Cloudflare Workers AI error ({$cf_stream_err}).";
                 $status_out = 502;
+                log_chatbot_api_error('send_stream', $cf_stream_err, $cfg, $http_code, $errno);
             } elseif ($errno !== 0 || $http_code >= 400) {
                 list($status_out, $friendly) = format_cloudflare_error($http_code, $raw_error_body, $curl_err);
+                log_chatbot_api_error('send_stream', $friendly, $cfg, $http_code, $errno);
             } else {
                 $status_out = 502;
                 $friendly = 'Cloudflare Workers AI returned an empty response. Please try again.';
+                log_chatbot_api_error('send_stream', 'Empty streamed response', $cfg, $http_code, $errno);
             }
 
             emit_sse_event('error', [
@@ -822,6 +870,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($errno !== 0 || $http_code < 200 || $http_code >= 300 || !$response_body) {
         list($status_out, $friendly) = format_cloudflare_error($http_code, (string)$response_body, $curl_err);
+        log_chatbot_api_error('send_json', $friendly, $cfg, $http_code, $errno);
         http_response_code($status_out);
         echo json_encode([
             'ok' => false,
@@ -837,6 +886,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $decoded = json_decode($response_body, true);
     if (isset($decoded['success']) && $decoded['success'] === false) {
         list($status_out, $friendly) = format_cloudflare_error(502, $response_body, '');
+        log_chatbot_api_error('send_json', $friendly, $cfg, $http_code, $errno);
         http_response_code($status_out);
         echo json_encode([
             'ok' => false,
@@ -850,6 +900,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $reply = extract_cloudflare_reply($decoded);
     if ($reply === '') {
+        log_chatbot_api_error('send_json', 'Empty JSON response from Cloudflare', $cfg, $http_code, $errno);
         http_response_code(502);
         echo json_encode([
             'ok' => false,

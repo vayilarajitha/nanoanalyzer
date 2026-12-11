@@ -14,7 +14,7 @@
         </div>
         <div>
           <h6 class="mb-0 text-white font-bold">NanoBot AI Assistant</h6>
-          <small id="chatbot-ai-status" class="text-emerald font-semibold" style="font-size:0.7rem;">● Cloudflare AI · llama-3.2</small>
+          <small id="chatbot-ai-status" class="text-emerald font-semibold" style="font-size:0.7rem;">● Cloudflare AI · Ready</small>
         </div>
       </div>
       <div class="d-flex align-items-center gap-2">

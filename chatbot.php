@@ -104,7 +104,7 @@ document.addEventListener('DOMContentLoaded', function () {
       ],
       chipClass: 'chip-btn page-chip-btn',
       autoLoadHistory: true,
-      allowOfflineFallback: false
+      allowOfflineFallback: true
     });
   }
 });

@@ -204,7 +204,7 @@ function initNanoChatController(opts) {
       }
       const data = await res.json();
       const providerLabel = 'Cloudflare AI';
-      const modelLabel = data.short_model || data.model || 'llama-3.2-3b-instruct';
+      const modelLabel = data.short_model || data.model || 'gemma-4-26b-a4b-it';
       const online = Boolean(data.ai_online);
 
       if (online && data.model_available) {
@@ -327,10 +327,8 @@ function initNanoChatController(opts) {
           createMessageRow('bot', data.reply, data.created_at || '');
         } else {
           const errMsg = (data && data.error) ? data.error : 'Unable to get a response from the AI service.';
-          if (data && data.rate_limited) {
-            createMessageRow('bot', errMsg);
-          } else if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
-            createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+          if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+            createMessageRow('bot', `${errMsg}\n\n[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
           } else {
             createMessageRow('bot', errMsg);
           }
@@ -378,10 +376,8 @@ function initNanoChatController(opts) {
           receivedError = true;
           typingRow.remove();
           const errText = payload.error || 'AI service is currently unavailable.';
-          if (payload.rate_limited) {
-            createMessageRow('bot', errText);
-          } else if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
-            createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+          if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
+            createMessageRow('bot', `${errText}\n\n[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
           } else if (botRowObj) {
             botRowObj.bubble.innerHTML = formatChatMarkdown(fullText + '\n\n' + errText);
           } else {
