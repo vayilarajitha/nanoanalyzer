@@ -1,6 +1,6 @@
 /**
  * NanoAnalyzer Universal JavaScript Controller
- * Core interactions, Cloudflare Workers AI smart chatbot controller & notification toasts
+ * Core interactions, Ollama Llama 3.2 smart chatbot controller & notification toasts
  */
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -73,7 +73,7 @@ function formatChatMarkdown(rawText) {
     .replace(/\n/g, '<br>');
 }
 
-// Offline Biophysical Fallback Resolver (used only on public pages or if Cloudflare AI is unavailable for general queries)
+// Offline Biophysical Fallback Resolver (used only on public pages or if Ollama is unavailable for general queries)
 function resolveBotResponse(userMsg) {
   const msgLower = (userMsg || '').toLowerCase();
 
@@ -88,7 +88,7 @@ function resolveBotResponse(userMsg) {
   } else if (msgLower.includes('hela') || msgLower.includes('cancer') || msgLower.includes('cell')) {
     return "Cancerous cell lines such as HeLa and MDA-MB-231 feature overexpressed EGFR and transferrin receptors, exhibiting 30-60% higher baseline uptake rates compared to normal non-cancerous somatic cells (e.g. HEK293).";
   } else {
-    return "NanoBot Analysis: Based on structural nanomedicine models, optimizing core material coating and maintaining a 45nm diameter maximizes cellular uptake while keeping cytotoxicity low. Sign in to enable live Cloudflare AI analysis of your saved predictions.";
+    return "NanoBot Analysis: Based on structural nanomedicine models, optimizing core material coating and maintaining a 45nm diameter maximizes cellular uptake while keeping cytotoxicity low. Sign in and ensure Ollama (llama3.2:latest) is running for full AI analysis of your saved predictions.";
   }
 }
 
@@ -203,33 +203,31 @@ function initNanoChatController(opts) {
         return;
       }
       const data = await res.json();
-      const providerLabel = 'Cloudflare AI';
-      const modelLabel = data.short_model || data.model || 'gemma-4-26b-a4b-it';
-      const online = Boolean(data.ai_online);
+      const providerLabel = 'Ollama';
+      const modelLabel = data.short_model || data.model || 'llama3.2:latest';
+      const online = Boolean(data.ai_online ?? data.ollama_online);
 
       if (online && data.model_available) {
-        if (data.error) {
-          if (statusText) {
-            statusText.textContent = `● ${providerLabel} Rate Limited`;
-            statusText.className = 'text-amber font-semibold';
-          }
-          if (statusBadge) {
-            statusBadge.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> ${providerLabel} Limit Reached`;
-            statusBadge.className = 'badge badge-tech rose px-3 py-2';
-          }
-        } else {
-          if (statusText) {
-            statusText.textContent = `● ${providerLabel} Online · ${modelLabel}`;
-            statusText.className = 'text-emerald font-semibold';
-          }
-          if (statusBadge) {
-            statusBadge.innerHTML = `<i class="bi bi-cpu-fill me-1"></i> ${providerLabel} Active (${escapeHtml(modelLabel)})`;
-            statusBadge.className = 'badge badge-tech emerald px-3 py-2';
-          }
+        if (statusText) {
+          statusText.textContent = `● ${providerLabel} Online · ${modelLabel}`;
+          statusText.className = 'text-emerald font-semibold';
+        }
+        if (statusBadge) {
+          statusBadge.innerHTML = `<i class="bi bi-cpu-fill me-1"></i> ${providerLabel} Active (${escapeHtml(modelLabel)})`;
+          statusBadge.className = 'badge badge-tech emerald px-3 py-2';
+        }
+      } else if (online && !data.model_available) {
+        if (statusText) {
+          statusText.textContent = `● Model '${modelLabel}' missing in ${providerLabel}`;
+          statusText.className = 'text-amber font-semibold';
+        }
+        if (statusBadge) {
+          statusBadge.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> Pull ${escapeHtml(modelLabel)}`;
+          statusBadge.className = 'badge badge-tech rose px-3 py-2';
         }
       } else {
         if (statusText) {
-          statusText.textContent = '● Cloudflare AI Unavailable (Check Render env vars)';
+          statusText.textContent = '● Ollama Offline (Check laptop & tunnel)';
           statusText.className = 'text-rose font-semibold';
         }
         if (statusBadge) {

@@ -1,8 +1,9 @@
 <?php
 /**
- * NanoAnalyzer - Cloudflare Workers AI Smart Chatbot API Endpoint
- * Exclusively uses Cloudflare Workers AI via native PHP cURL for 24/7 Render deployment,
- * injects real user-scoped Supabase PostgreSQL prediction & chart context,
+ * NanoAnalyzer - Ollama Llama 3.2 Smart Chatbot API Endpoint
+ * Connects exclusively to Ollama (/api/chat, model llama3.2:latest) via native PHP cURL
+ * (locally at http://127.0.0.1:11434 or securely via authenticated Cloudflare Tunnel on Render),
+ * injects real user-scoped Supabase/SQLite prediction & chart context,
  * and persists conversation history in chatbot_logs.
  */
 
@@ -25,19 +26,16 @@ $user_id = get_current_user_id();
 $session_id = session_id() ?: ('usr-' . substr(md5((string)$user_id), 0, 12));
 
 /**
- * Log chatbot API failures cleanly to server stderr/Render logs without ever exposing secrets.
+ * Log Ollama chatbot errors cleanly to server stderr/Render logs without exposing secrets.
  */
 function log_chatbot_api_error($stage, $detail, $cfg = [], $http_code = 0, $curl_errno = 0) {
     $safe_detail = (string)$detail;
     if (!empty($cfg['token'])) {
         $safe_detail = str_replace($cfg['token'], '[REDACTED_TOKEN]', $safe_detail);
     }
-    if (!empty($cfg['account_id'])) {
-        $safe_detail = str_replace($cfg['account_id'], '[REDACTED_ACCOUNT]', $safe_detail);
-    }
-    $safe_model = (string)($cfg['model'] ?? 'unknown');
+    $safe_model = (string)($cfg['model'] ?? 'llama3.2:latest');
     $msg = sprintf(
-        '[NanoBot Cloudflare AI] stage=%s model=%s http=%d curl_errno=%d detail=%s',
+        '[NanoBot Ollama] stage=%s model=%s http=%d curl_errno=%d detail=%s',
         $stage,
         $safe_model,
         (int)$http_code,
@@ -48,108 +46,43 @@ function log_chatbot_api_error($stage, $detail, $cfg = [], $http_code = 0, $curl
 }
 
 /**
- * Parse optional CLOUDFLARE_CONFIG fallback string into account_id, token, and model.
- * Supported formats:
- *   1. JSON: {"account_id":"...","api_token":"...","model":"@cf/google/gemma-4-26b-a4b-it"}
- *   2. Pipe-delimited: <account_id>|<api_token>|<model>
- *   3. Key-value pairs: account_id=...;api_token=...;model=...
+ * Resolve Ollama endpoint, model, and shared-secret auth token from environment variables.
+ * Local default: http://127.0.0.1:11434/api/chat with model llama3.2:latest.
+ * Render deployment: set OLLAMA_URL to your HTTPS Cloudflare Tunnel endpoint
+ * and OLLAMA_AUTH_TOKEN to the shared secret validated by your local auth proxy.
  */
-function parse_cloudflare_config_value($raw) {
-    $raw = trim((string)$raw);
-    $account_id = '';
-    $token = '';
-    $model = '';
-
-    if ($raw === '') {
-        return [$account_id, $token, $model];
+function get_ollama_config() {
+    $raw_url = trim((string)(env('OLLAMA_URL') ?: 'http://127.0.0.1:11434/api/chat'));
+    if ($raw_url === 'YOUR_OLLAMA_TUNNEL_URL') {
+        $raw_url = 'http://127.0.0.1:11434/api/chat';
     }
+    $raw_url = rtrim($raw_url, '/');
 
-    if (substr($raw, 0, 1) === '{') {
-        $decoded = json_decode($raw, true);
-        if (is_array($decoded)) {
-            $account_id = trim((string)($decoded['account_id'] ?? $decoded['accountId'] ?? $decoded['CLOUDFLARE_ACCOUNT_ID'] ?? ''));
-            $token      = trim((string)($decoded['api_token'] ?? $decoded['apiToken'] ?? $decoded['token'] ?? $decoded['CLOUDFLARE_API_TOKEN'] ?? ''));
-            $model      = trim((string)($decoded['model'] ?? $decoded['ai_model'] ?? $decoded['CLOUDFLARE_AI_MODEL'] ?? ''));
-        }
-    } elseif (strpos($raw, '|') !== false && strpos($raw, '=') === false) {
-        $parts = explode('|', $raw, 3);
-        $account_id = trim((string)($parts[0] ?? ''));
-        $token      = trim((string)($parts[1] ?? ''));
-        $model      = trim((string)($parts[2] ?? ''));
+    if (preg_match('#/api/chat$#i', $raw_url)) {
+        $chat_url = $raw_url;
+        $base_url = preg_replace('#/api/chat$#i', '', $raw_url);
+    } elseif (preg_match('#/api$#i', $raw_url)) {
+        $chat_url = $raw_url . '/chat';
+        $base_url = preg_replace('#/api$#i', '', $raw_url);
     } else {
-        $pairs = preg_split('/[;&,]+/', $raw);
-        if (is_array($pairs)) {
-            foreach ($pairs as $pair) {
-                if (strpos($pair, '=') === false) {
-                    continue;
-                }
-                list($k, $v) = explode('=', $pair, 2);
-                $k = strtolower(trim($k));
-                $v = trim($v, " \t\n\r\0\x0B\"'");
-                if (in_array($k, ['account_id', 'accountid', 'cloudflare_account_id'], true)) {
-                    $account_id = $v;
-                } elseif (in_array($k, ['api_token', 'apitoken', 'token', 'cloudflare_api_token'], true)) {
-                    $token = $v;
-                } elseif (in_array($k, ['model', 'ai_model', 'cloudflare_ai_model'], true)) {
-                    $model = $v;
-                }
-            }
-        }
+        $base_url = $raw_url;
+        $chat_url = $raw_url . '/api/chat';
     }
 
-    return [$account_id, $token, $model];
-}
-
-/**
- * Resolve Cloudflare Workers AI configuration from Render environment variables
- * (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, CLOUDFLARE_AI_MODEL),
- * with optional fallback to combined CLOUDFLARE_CONFIG if provided.
- */
-function get_cloudflare_ai_config() {
-    $cf_account = trim((string)(env('CLOUDFLARE_ACCOUNT_ID') ?: ''));
-    $cf_token   = trim((string)(env('CLOUDFLARE_API_TOKEN') ?: ''));
-    $cf_model   = trim((string)(env('CLOUDFLARE_AI_MODEL') ?: ''));
-
-    // Optional fallback to combined CLOUDFLARE_CONFIG if discrete variables are absent
-    if ($cf_account === '' || $cf_token === '' || $cf_model === '') {
-        $raw_config = env('CLOUDFLARE_CONFIG') ?: '';
-        if ($raw_config !== '') {
-            list($cfg_account, $cfg_token, $cfg_model) = parse_cloudflare_config_value($raw_config);
-            if ($cf_account === '' && $cfg_account !== '') {
-                $cf_account = $cfg_account;
-            }
-            if ($cf_token === '' && $cfg_token !== '') {
-                $cf_token = $cfg_token;
-            }
-            if ($cf_model === '' && $cfg_model !== '') {
-                $cf_model = $cfg_model;
-            }
-        }
+    $model = trim((string)(env('OLLAMA_MODEL') ?: 'llama3.2:latest'));
+    $token = trim((string)(env('OLLAMA_AUTH_TOKEN') ?: ''));
+    if ($token === 'YOUR_OLLAMA_SHARED_SECRET') {
+        $token = '';
     }
-
-    // Filter unconfigured placeholder values
-    if ($cf_account === 'YOUR_CLOUDFLARE_ACCOUNT_ID') {
-        $cf_account = '';
-    }
-    if ($cf_token === 'YOUR_CLOUDFLARE_API_TOKEN') {
-        $cf_token = '';
-    }
-    if ($cf_model === '') {
-        $cf_model = '@cf/google/gemma-4-26b-a4b-it';
-    }
-    $cf_model = ltrim($cf_model, '/');
-
-    $cf_base = 'https://api.cloudflare.com/client/v4';
 
     return [
-        'provider'    => 'cloudflare',
-        'account_id'  => $cf_account,
-        'token'       => $cf_token,
-        'model'       => $cf_model,
-        'short_model' => preg_replace('#^@cf/[^/]+/#', '', $cf_model),
-        'api_base'    => $cf_base,
-        'chat_url'    => "{$cf_base}/accounts/{$cf_account}/ai/run/{$cf_model}",
-        'status_url'  => "{$cf_base}/accounts/{$cf_account}/ai/models/search?per_page=1",
+        'provider'    => 'ollama',
+        'base_url'    => $base_url,
+        'chat_url'    => $chat_url,
+        'tags_url'    => $base_url . '/api/tags',
+        'model'       => $model,
+        'short_model' => $model,
+        'token'       => $token,
     ];
 }
 
@@ -197,38 +130,36 @@ function classify_chat_intent($message) {
 }
 
 /**
- * Probe Cloudflare Workers AI availability without consuming inference Neurons.
+ * Probe Ollama server health and verify llama3.2:latest availability.
  */
-function check_cloudflare_ai_status($cfg) {
+function check_ollama_status($cfg) {
     if (!function_exists('curl_init')) {
         return [
             'online' => false,
             'model_available' => false,
+            'models' => [],
             'error' => 'PHP cURL extension is not enabled.'
         ];
     }
 
-    if ($cfg['account_id'] === '' || $cfg['token'] === '') {
-        log_chatbot_api_error('status', 'Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN', $cfg);
-        return [
-            'online' => false,
-            'model_available' => false,
-            'error' => 'Cloudflare Workers AI credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN) are missing in Render Environment Variables.'
-        ];
+    $headers = ['Accept: application/json'];
+    if (parse_url($cfg['tags_url'], PHP_URL_HOST) === '127.0.0.1') {
+        $port = parse_url($cfg['tags_url'], PHP_URL_PORT) ?: 11434;
+        $headers[] = 'Host: localhost:' . $port;
+    }
+    if ($cfg['token'] !== '') {
+        $headers[] = 'Authorization: Bearer ' . $cfg['token'];
     }
 
-    $ch = curl_init($cfg['status_url']);
+    $ch = curl_init($cfg['tags_url']);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_HTTPHEADER     => [
-            'Authorization: Bearer ' . $cfg['token'],
-            'Accept: application/json',
-        ],
-        CURLOPT_CONNECTTIMEOUT => 3,
-        CURLOPT_TIMEOUT        => 5,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT        => 6,
     ]);
 
-    curl_exec($ch);
+    $body = curl_exec($ch);
     $errno = curl_errno($ch);
     $err = curl_error($ch);
     $http_code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -239,46 +170,60 @@ function check_cloudflare_ai_status($cfg) {
         return [
             'online' => false,
             'model_available' => false,
-            'error' => 'Unable to reach Cloudflare Workers AI: ' . ($err ?: 'Network error')
+            'models' => [],
+            'error' => 'Ollama service is currently offline or unreachable (' . ($err ?: 'Connection failed') . '). Ensure your laptop, Ollama, and Cloudflare Tunnel are running.'
         ];
     }
 
     if ($http_code === 401 || $http_code === 403) {
-        log_chatbot_api_error('status', 'Authentication/permission failure', $cfg, $http_code, $errno);
+        log_chatbot_api_error('status', 'Shared-secret authentication rejected', $cfg, $http_code, $errno);
         return [
             'online' => false,
             'model_available' => false,
-            'error' => 'Cloudflare API token is invalid or lacks Workers AI Read permission.'
+            'models' => [],
+            'error' => 'Tunnel authentication failed (HTTP ' . $http_code . '). Verify OLLAMA_AUTH_TOKEN matches your local proxy.'
         ];
     }
 
-    if ($http_code === 429) {
-        log_chatbot_api_error('status', 'Rate limit or daily neuron quota reached', $cfg, $http_code, $errno);
+    if ($http_code < 200 || $http_code >= 300 || !$body) {
+        log_chatbot_api_error('status', "Unexpected HTTP {$http_code}", $cfg, $http_code, $errno);
         return [
-            'online' => true,
-            'model_available' => true,
-            'error' => 'Cloudflare Workers AI rate limit or daily 10,000-Neuron free quota reached.'
+            'online' => false,
+            'model_available' => false,
+            'models' => [],
+            'error' => "Ollama returned HTTP {$http_code}."
         ];
     }
 
-    if ($http_code >= 200 && $http_code < 300) {
-        return [
-            'online' => true,
-            'model_available' => true,
-            'error' => null,
-        ];
+    $decoded = json_decode($body, true);
+    $models = [];
+    $model_available = false;
+    $target = strtolower($cfg['model']);
+    $target_base = explode(':', $target)[0];
+
+    if (isset($decoded['models']) && is_array($decoded['models'])) {
+        foreach ($decoded['models'] as $m) {
+            $name = (string)($m['name'] ?? '');
+            if ($name !== '') {
+                $models[] = $name;
+                $lower = strtolower($name);
+                if ($lower === $target || ($target === $target_base . ':latest' && $lower === $target_base)) {
+                    $model_available = true;
+                }
+            }
+        }
     }
 
-    log_chatbot_api_error('status', 'Unexpected HTTP status from Cloudflare status endpoint', $cfg, $http_code, $errno);
     return [
-        'online' => false,
-        'model_available' => false,
-        'error' => "Cloudflare Workers AI status check returned HTTP {$http_code}."
+        'online' => true,
+        'model_available' => $model_available,
+        'models' => $models,
+        'error' => $model_available ? null : "Model '{$cfg['model']}' is not installed in Ollama. Run: ollama pull {$cfg['model']}"
     ];
 }
 
 /**
- * Fetch user-authorized predictions, charts, datasets, and experiments from Supabase PostgreSQL.
+ * Fetch user-authorized predictions, charts, datasets, and experiments from Supabase/SQLite.
  */
 function build_user_nano_context($pdo, $user_id) {
     if (!($pdo instanceof PDO)) {
@@ -355,7 +300,7 @@ function build_user_nano_context($pdo, $user_id) {
                 $lines[] = "HIGHEST CYTOTOXICITY RUN: \"{$worst_tox['analysis_name']}\" | Material={$worst_tox['core_material']} | Size={$worst_tox['size_nm']} nm | Charge={$worst_tox['surface_charge_mv']} mV | Cell={$worst_tox['cell_type']} | Toxicity={$worst_tox['predicted_toxicity_index']} | Uptake={$worst_tox['uptake']}%";
             }
 
-            // Latest 12 prediction runs (compact to keep cloud Neuron usage low)
+            // Latest 12 prediction runs
             $runs_stmt = $pdo->prepare("
                 SELECT analysis_name, core_material, nanoparticle_type, size_nm, surface_charge_mv, cell_type,
                        exposure_time_h, concentration_ug_ml,
@@ -537,46 +482,19 @@ function emit_sse_event($event, $payload) {
     @flush();
 }
 
-function format_cloudflare_error($http_code, $raw_body, $curl_err) {
+function format_ollama_error($http_code, $raw_body, $curl_err, $model) {
     if ($curl_err !== '') {
-        return [503, "Unable to reach Cloudflare Workers AI ({$curl_err}). Please try again shortly."];
-    }
-
-    $decoded = $raw_body ? json_decode($raw_body, true) : null;
-    $cf_msg = '';
-    if (is_array($decoded) && !empty($decoded['errors'][0]['message'])) {
-        $cf_msg = (string)$decoded['errors'][0]['message'];
-    } elseif (is_array($decoded) && !empty($decoded['error'])) {
-        $cf_msg = (string)$decoded['error'];
-    }
-
-    if ($http_code === 429) {
-        return [429, "Cloudflare Workers AI free-tier rate limit or daily 10,000-Neuron limit reached. Please wait briefly or try again after the daily UTC reset."];
+        return [503, "Ollama service is currently offline or unreachable ({$curl_err}). Please verify your laptop, Ollama (`ollama serve`), and Cloudflare Tunnel are running."];
     }
     if ($http_code === 401 || $http_code === 403) {
-        return [502, "Cloudflare Workers AI authentication failed. Please verify CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Render Environment Variables."];
+        return [502, "Ollama tunnel authentication failed (HTTP {$http_code}). Please check OLLAMA_AUTH_TOKEN on Render and your local proxy."];
     }
-    $detail = $cf_msg !== '' ? $cf_msg : "HTTP {$http_code}";
-    return [502, "Cloudflare Workers AI error ({$detail})."];
-}
-
-function extract_cloudflare_reply($decoded) {
-    if (!is_array($decoded)) {
-        return '';
+    $decoded = $raw_body ? json_decode($raw_body, true) : null;
+    $err_detail = is_array($decoded) && !empty($decoded['error']) ? (string)$decoded['error'] : "HTTP {$http_code}";
+    if ($http_code === 404) {
+        return [502, "Ollama error ({$err_detail}). Ensure model `{$model}` is pulled locally (`ollama pull {$model}`)."];
     }
-    if (isset($decoded['result']['response'])) {
-        return trim((string)$decoded['result']['response']);
-    }
-    if (isset($decoded['result']['choices'][0]['message']['content'])) {
-        return trim((string)$decoded['result']['choices'][0]['message']['content']);
-    }
-    if (isset($decoded['choices'][0]['message']['content'])) {
-        return trim((string)$decoded['choices'][0]['message']['content']);
-    }
-    if (isset($decoded['response'])) {
-        return trim((string)$decoded['response']);
-    }
-    return '';
+    return [503, "Unable to reach Ollama service ({$err_detail})."];
 }
 
 function start_sse_headers() {
@@ -592,18 +510,20 @@ function start_sse_headers() {
 }
 
 $action = $_REQUEST['action'] ?? 'status';
-$cfg = get_cloudflare_ai_config();
+$cfg = get_ollama_config();
 
 // 1. Status endpoint
 if ($action === 'status') {
-    $status = check_cloudflare_ai_status($cfg);
+    $status = check_ollama_status($cfg);
     echo json_encode([
         'ok' => true,
-        'provider' => 'cloudflare',
+        'provider' => 'ollama',
         'ai_online' => $status['online'],
+        'ollama_online' => $status['online'],
         'model' => $cfg['model'],
         'short_model' => $cfg['short_model'],
         'model_available' => $status['model_available'],
+        'models' => $status['models'],
         'error' => $status['error'],
     ]);
     exit;
@@ -650,7 +570,7 @@ if ($action === 'clear' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-// 4. Send message exclusively to Cloudflare Workers AI
+// 4. Send message exclusively to Ollama (/api/chat)
 if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $raw_input = file_get_contents('php://input');
     $json_input = $raw_input ? json_decode($raw_input, true) : null;
@@ -679,40 +599,15 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         http_response_code(500);
         echo json_encode([
             'ok' => false,
-            'provider' => 'cloudflare',
+            'provider' => 'ollama',
             'ai_online' => false,
-            'error' => 'PHP cURL extension is required to communicate with Cloudflare Workers AI.'
+            'ollama_online' => false,
+            'error' => 'PHP cURL extension is required to communicate with Ollama.'
         ]);
         exit;
     }
 
     $intent = classify_chat_intent($message);
-
-    if ($cfg['account_id'] === '' || $cfg['token'] === '') {
-        log_chatbot_api_error('send', 'Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN', $cfg);
-        $err = 'Cloudflare Workers AI credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN) are missing in Render Environment Variables.';
-        if ($stream_mode) {
-            start_sse_headers();
-            emit_sse_event('error', [
-                'ok' => false,
-                'provider' => 'cloudflare',
-                'ai_online' => false,
-                'intent' => $intent,
-                'error' => $err
-            ]);
-        } else {
-            http_response_code(503);
-            echo json_encode([
-                'ok' => false,
-                'provider' => 'cloudflare',
-                'ai_online' => false,
-                'intent' => $intent,
-                'error' => $err
-            ]);
-        }
-        exit;
-    }
-
     $user_context = build_user_nano_context($pdo, $user_id);
     $system_prompt = build_system_prompt($user_context);
     $recent_turns = load_recent_chat_turns($pdo, $user_id, 6);
@@ -724,17 +619,26 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     );
 
     $payload = json_encode([
-        'messages'    => $messages,
-        'stream'      => $stream_mode,
-        'temperature' => 0.3,
-        'max_tokens'  => 1024,
+        'model'    => $cfg['model'],
+        'messages' => $messages,
+        'stream'   => $stream_mode,
+        'options'  => [
+            'temperature' => 0.3,
+            'num_predict' => 1024,
+        ],
     ]);
 
     $headers = [
-        'Authorization: Bearer ' . $cfg['token'],
         'Content-Type: application/json',
-        'Accept: ' . ($stream_mode ? 'text/event-stream' : 'application/json'),
+        'Accept: application/json',
     ];
+    if (parse_url($cfg['chat_url'], PHP_URL_HOST) === '127.0.0.1') {
+        $port = parse_url($cfg['chat_url'], PHP_URL_PORT) ?: 11434;
+        $headers[] = 'Host: localhost:' . $port;
+    }
+    if ($cfg['token'] !== '') {
+        $headers[] = 'Authorization: Bearer ' . $cfg['token'];
+    }
 
     if ($stream_mode) {
         start_sse_headers();
@@ -742,7 +646,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $accumulated_reply = '';
         $line_buffer = '';
         $raw_error_body = '';
-        $cf_stream_err = null;
+        $ollama_error = null;
 
         $ch = curl_init($cfg['chat_url']);
         curl_setopt_array($ch, [
@@ -752,7 +656,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT        => 120,
-            CURLOPT_WRITEFUNCTION  => function ($curl, $chunk) use (&$accumulated_reply, &$line_buffer, &$raw_error_body, &$cf_stream_err) {
+            CURLOPT_WRITEFUNCTION  => function ($curl, $chunk) use (&$accumulated_reply, &$line_buffer, &$raw_error_body, &$ollama_error) {
                 $status_code = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
                 if ($status_code >= 400) {
                     $raw_error_body .= $chunk;
@@ -763,25 +667,16 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 while (($pos = strpos($line_buffer, "\n")) !== false) {
                     $line = trim(substr($line_buffer, 0, $pos));
                     $line_buffer = substr($line_buffer, $pos + 1);
-                    if ($line === '' || strpos($line, 'data:') !== 0) {
+                    if ($line === '') {
                         continue;
                     }
-                    $data_str = trim(substr($line, 5));
-                    if ($data_str === '' || $data_str === '[DONE]') {
-                        continue;
-                    }
-                    $obj = json_decode($data_str, true);
+                    $obj = json_decode($line, true);
                     if (is_array($obj)) {
-                        if (!empty($obj['errors'][0]['message'])) {
-                            $cf_stream_err = (string)$obj['errors'][0]['message'];
+                        if (!empty($obj['error'])) {
+                            $ollama_error = (string)$obj['error'];
                         }
-                        $delta = '';
-                        if (isset($obj['response'])) {
-                            $delta = (string)$obj['response'];
-                        } elseif (isset($obj['choices'][0]['delta']['content'])) {
-                            $delta = (string)$obj['choices'][0]['delta']['content'];
-                        }
-                        if ($delta !== '') {
+                        if (isset($obj['message']['content']) && $obj['message']['content'] !== '') {
+                            $delta = (string)$obj['message']['content'];
                             $accumulated_reply .= $delta;
                             emit_sse_event('delta', ['delta' => $delta]);
                         }
@@ -797,39 +692,39 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $http_code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
-        if ($http_code < 400 && trim($line_buffer) !== '' && strpos(trim($line_buffer), 'data:') === 0) {
-            $data_str = trim(substr(trim($line_buffer), 5));
-            if ($data_str !== '' && $data_str !== '[DONE]') {
-                $obj = json_decode($data_str, true);
-                if (is_array($obj)) {
-                    $delta = (string)($obj['response'] ?? $obj['choices'][0]['delta']['content'] ?? '');
-                    if ($delta !== '') {
-                        $accumulated_reply .= $delta;
-                        emit_sse_event('delta', ['delta' => $delta]);
-                    }
+        if ($http_code < 400 && trim($line_buffer) !== '') {
+            $obj = json_decode(trim($line_buffer), true);
+            if (is_array($obj)) {
+                if (!empty($obj['error'])) {
+                    $ollama_error = (string)$obj['error'];
+                }
+                if (isset($obj['message']['content']) && $obj['message']['content'] !== '') {
+                    $delta = (string)$obj['message']['content'];
+                    $accumulated_reply .= $delta;
+                    emit_sse_event('delta', ['delta' => $delta]);
                 }
             }
         }
 
-        if ($errno !== 0 || $http_code >= 400 || $cf_stream_err !== null || trim($accumulated_reply) === '') {
-            if ($cf_stream_err !== null) {
-                $friendly = "Cloudflare Workers AI error ({$cf_stream_err}).";
+        if ($errno !== 0 || $http_code >= 400 || $ollama_error !== null || trim($accumulated_reply) === '') {
+            if ($ollama_error !== null) {
+                $friendly = "Ollama error: {$ollama_error}";
                 $status_out = 502;
-                log_chatbot_api_error('send_stream', $cf_stream_err, $cfg, $http_code, $errno);
+                log_chatbot_api_error('send_stream', $ollama_error, $cfg, $http_code, $errno);
             } elseif ($errno !== 0 || $http_code >= 400) {
-                list($status_out, $friendly) = format_cloudflare_error($http_code, $raw_error_body, $curl_err);
+                list($status_out, $friendly) = format_ollama_error($http_code, $raw_error_body, $curl_err, $cfg['model']);
                 log_chatbot_api_error('send_stream', $friendly, $cfg, $http_code, $errno);
             } else {
                 $status_out = 502;
-                $friendly = 'Cloudflare Workers AI returned an empty response. Please try again.';
+                $friendly = 'Ollama returned an empty response. Please try again.';
                 log_chatbot_api_error('send_stream', 'Empty streamed response', $cfg, $http_code, $errno);
             }
 
             emit_sse_event('error', [
                 'ok' => false,
-                'provider' => 'cloudflare',
-                'ai_online' => ($http_code === 429),
-                'rate_limited' => ($http_code === 429),
+                'provider' => 'ollama',
+                'ai_online' => false,
+                'ollama_online' => false,
                 'http_status' => $status_out,
                 'intent' => $intent,
                 'error' => $friendly
@@ -840,8 +735,9 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $saved = save_chat_log($pdo, $user_id, $session_id, $message, trim($accumulated_reply), $intent);
         emit_sse_event('done', [
             'ok' => true,
-            'provider' => 'cloudflare',
+            'provider' => 'ollama',
             'ai_online' => true,
+            'ollama_online' => true,
             'model' => $cfg['model'],
             'short_model' => $cfg['short_model'],
             'intent' => $intent,
@@ -851,7 +747,7 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // Cloudflare non-streaming JSON mode
+    // Ollama non-streaming JSON mode
     $ch = curl_init($cfg['chat_url']);
     curl_setopt_array($ch, [
         CURLOPT_POST           => true,
@@ -869,14 +765,14 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     curl_close($ch);
 
     if ($errno !== 0 || $http_code < 200 || $http_code >= 300 || !$response_body) {
-        list($status_out, $friendly) = format_cloudflare_error($http_code, (string)$response_body, $curl_err);
+        list($status_out, $friendly) = format_ollama_error($http_code, (string)$response_body, $curl_err, $cfg['model']);
         log_chatbot_api_error('send_json', $friendly, $cfg, $http_code, $errno);
         http_response_code($status_out);
         echo json_encode([
             'ok' => false,
-            'provider' => 'cloudflare',
-            'ai_online' => ($http_code === 429),
-            'rate_limited' => ($http_code === 429),
+            'provider' => 'ollama',
+            'ai_online' => false,
+            'ollama_online' => false,
             'intent' => $intent,
             'error' => $friendly
         ]);
@@ -884,30 +780,18 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $decoded = json_decode($response_body, true);
-    if (isset($decoded['success']) && $decoded['success'] === false) {
-        list($status_out, $friendly) = format_cloudflare_error(502, $response_body, '');
-        log_chatbot_api_error('send_json', $friendly, $cfg, $http_code, $errno);
-        http_response_code($status_out);
-        echo json_encode([
-            'ok' => false,
-            'provider' => 'cloudflare',
-            'ai_online' => false,
-            'intent' => $intent,
-            'error' => $friendly
-        ]);
-        exit;
-    }
+    $reply = trim((string)($decoded['message']['content'] ?? ''));
 
-    $reply = extract_cloudflare_reply($decoded);
     if ($reply === '') {
-        log_chatbot_api_error('send_json', 'Empty JSON response from Cloudflare', $cfg, $http_code, $errno);
+        log_chatbot_api_error('send_json', 'Empty JSON response from Ollama', $cfg, $http_code, $errno);
         http_response_code(502);
         echo json_encode([
             'ok' => false,
-            'provider' => 'cloudflare',
+            'provider' => 'ollama',
             'ai_online' => false,
+            'ollama_online' => false,
             'intent' => $intent,
-            'error' => 'Cloudflare Workers AI returned an empty response.'
+            'error' => 'Ollama returned an empty response.'
         ]);
         exit;
     }
@@ -915,8 +799,9 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $saved = save_chat_log($pdo, $user_id, $session_id, $message, $reply, $intent);
     echo json_encode([
         'ok' => true,
-        'provider' => 'cloudflare',
+        'provider' => 'ollama',
         'ai_online' => true,
+        'ollama_online' => true,
         'model' => $cfg['model'],
         'short_model' => $cfg['short_model'],
         'intent' => $intent,

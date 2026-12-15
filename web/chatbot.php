@@ -16,10 +16,10 @@ include __DIR__ . '/includes/header.php';
       <div class="d-flex flex-wrap align-items-center justify-content-between mb-4 gap-3">
         <div>
           <h2 class="text-white fw-bold mb-1">NanoBot AI Research Assistant</h2>
-          <p class="text-muted mb-0">Cloudflare Workers AI biomedical intelligence, NanoAnalyzer guidance, and live prediction data analysis.</p>
+          <p class="text-muted mb-0">Ollama Llama 3.2 biomedical intelligence, NanoAnalyzer guidance, and live prediction data analysis.</p>
         </div>
         <span id="page-ai-badge" class="badge badge-tech cyan px-3 py-2">
-          <i class="bi bi-cpu me-1"></i> Checking Cloudflare AI...
+          <i class="bi bi-cpu me-1"></i> Checking Ollama (llama3.2:latest)...
         </span>
       </div>
 
@@ -35,7 +35,7 @@ include __DIR__ . '/includes/header.php';
                 </div>
                 <div>
                   <h6 class="mb-0 text-white font-bold">NanoBot Biomedical &amp; Prediction Specialist</h6>
-                  <small id="page-ai-status" class="text-emerald font-semibold">● Connecting to AI Engine...</small>
+                  <small id="page-ai-status" class="text-emerald font-semibold">● Connecting to Ollama (llama3.2:latest)...</small>
                 </div>
               </div>
               <div class="d-flex align-items-center gap-2">
