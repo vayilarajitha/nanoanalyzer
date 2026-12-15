@@ -106,9 +106,24 @@ function chatbot_utc_timestamp() {
     }
 }
 
+function is_greeting_or_casual_message($message) {
+    $m = trim(strtolower((string)$message));
+    $clean = trim(preg_replace('/[^a-z0-9\s\?\!]/', '', $m));
+    if (preg_match('/^(hi+|hello+|hey+|hii+|hola|yo|sup|good morning|good afternoon|good evening|how are you|how r u|whats up|what\'?s up|who are you|what can you do|thanks?|thank you|ok|okay|cool|nice|great|bye+|goodbye|see you)[\s\!\?\.]*$/i', $clean)) {
+        return true;
+    }
+    if (preg_match('/\b(tell me a joke|make me laugh|funny joke)\b/i', $clean)) {
+        return true;
+    }
+    return false;
+}
+
 function classify_chat_intent($message) {
     $m = strtolower((string)$message);
-    $pred_keywords = ['my prediction', 'my uptake', 'highest uptake', 'highest predicted', 'lowest uptake', 'compare', 'comparison', 'my result', 'my results', 'my simulation', 'my data', 'my chart', 'my dataset', 'my experiment', 'toxicity result', 'last run', 'recent run', 'average uptake', 'mean uptake'];
+    if (is_greeting_or_casual_message($m)) {
+        return 'casual';
+    }
+    $pred_keywords = ['my prediction', 'my uptake', 'highest uptake', 'highest predicted', 'lowest uptake', 'compare', 'comparison', 'my result', 'my results', 'my simulation', 'my data', 'my chart', 'my dataset', 'my experiment', 'toxicity result', 'last run', 'recent run', 'average uptake', 'mean uptake', 'saved prediction', 'saved result', 'my runs', 'my history'];
     foreach ($pred_keywords as $kw) {
         if (strpos($m, $kw) !== false) {
             return 'prediction_analysis';
@@ -120,7 +135,7 @@ function classify_chat_intent($message) {
             return 'project_guide';
         }
     }
-    $sci_keywords = ['nanoparticle', 'uptake', 'endocytosis', 'clathrin', 'caveolae', 'macropinocytosis', 'cytotoxicity', 'toxicity', 'zeta', 'charge', 'hela', 'liposome', 'plga', 'gold', 'silica', 'drug delivery', 'size', 'diameter', 'ros'];
+    $sci_keywords = ['nanoparticle', 'uptake', 'endocytosis', 'clathrin', 'caveolae', 'macropinocytosis', 'cytotoxicity', 'toxicity', 'zeta', 'charge', 'hela', 'liposome', 'plga', 'gold', 'silica', 'drug delivery', 'size', 'diameter', 'ros', 'mda-mb-231', 'hek293', 'macrophage', 'endothelial'];
     foreach ($sci_keywords as $kw) {
         if (strpos($m, $kw) !== false) {
             return 'scientific';
@@ -396,17 +411,18 @@ function build_user_nano_context($pdo, $user_id) {
     return implode("\n", $lines);
 }
 
-function build_system_prompt($user_context) {
-    return <<<PROMPT
-You are NanoBot, the intelligent biomedical and platform AI assistant integrated into NanoAnalyzer.
+function build_system_prompt($user_context = null) {
+    $base_prompt = <<<PROMPT
+You are NanoBot, a friendly, helpful AI assistant integrated into the NanoAnalyzer web platform.
 
-You have three core roles:
-1. GENERAL SCIENTIFIC ASSISTANT:
-   - Explain nanoparticle cellular uptake, endocytosis pathways (Direct Membrane Translocation <=25nm, Clathrin-Mediated Endocytosis 25-80nm, Caveolae-Mediated Endocytosis 80-150nm, Macropinocytosis & Phagocytosis >150nm), zeta potential electrostatics, cytotoxicity/ROS mechanisms, and nanoparticle drug delivery in clear, accessible scientific language.
+Follow these behavioral rules carefully:
+1. GENERAL CONVERSATION & CASUAL QUESTIONS:
+   - Respond warmly and naturally to greetings ("Hi", "Hello", "How are you?"), small talk, jokes, and everyday or general knowledge questions.
+   - Do NOT force nanoparticle recommendations, biophysical equations, or NanoAnalyzer predictions into replies when the user is just saying hello or asking an unrelated general question.
 
-2. NANOANALYZER PROJECT ASSISTANT:
-   - Explain NanoAnalyzer's purpose (deterministic nanoparticle cellular uptake, toxicity, and delivery simulation), pages (Dashboard, New Analysis/predict.php, Visualization/analytics.php, Results/results.php, Analysis History/history.php, Dataset Manager/datasets.php, Experiments/experiments.php, Reports/reports.php), and how Chart.js dashboards summarize user runs.
-   - Explain the deterministic mathematical prediction model accurately:
+2. BIOMEDICAL & NANOANALYZER ASSISTANT (WHEN ASKED):
+   - When the user asks about nanoparticles, cellular uptake, endocytosis pathways (Direct Membrane Translocation <=25nm, Clathrin-Mediated Endocytosis 25-80nm, Caveolae-Mediated Endocytosis 80-150nm, Macropinocytosis & Phagocytosis >150nm), zeta potential electrostatics, cytotoxicity/ROS, or drug delivery, provide clear, accurate scientific explanations.
+   - When asked about NanoAnalyzer, explain its purpose (deterministic nanoparticle cellular uptake, toxicity, and delivery simulation), pages (Dashboard, New Analysis/predict.php, Visualization/analytics.php, Results/results.php, Analysis History/history.php, Dataset Manager/datasets.php, Experiments/experiments.php, Reports/reports.php), and exact prediction formulas:
      * Size Factor: Gaussian curve centered at 45 nm (sigma = 18 nm), peaking around 40-50 nm.
      * Charge Factor: 1 + (zeta_potential_mV / 120).
      * Core Material Modifiers: Liposome (1.10), Gold Au (1.05), PLGA Polymer (1.02), Silica SiO2 (0.95), Iron Oxide Fe3O4 (0.92), Carbon Nanotube (0.88), Quantum Dot (0.85).
@@ -415,32 +431,40 @@ You have three core roles:
      * Cellular Uptake (%): product of those 5 factors, clamped between 5.0% and 99.4%.
      * Cytotoxicity Index: (|charge|^1.2 / 8) + ((1.15 - mat_mod) * 25) + (dose / 30), clamped 2.0-95.0.
      * Delivery Score: uptake * (1 - toxicity / 220).
+PROMPT;
 
-3. INTELLIGENT PREDICTION ASSISTANT (STRICT GROUNDING RULES):
+    if ($user_context === null || trim((string)$user_context) === '') {
+        return $base_prompt . "\n\nKeep responses concise, natural, and directly relevant to what the user asked.";
+    }
+
+    return $base_prompt . <<<CONTEXT
+
+
+3. USER PREDICTION & DATA ANALYSIS (STRICT GROUNDING RULES):
    - Below is the LIVE DATABASE SNAPSHOT strictly belonging to the currently logged-in user.
-   - When answering any question about the user's predictions, highest uptake, cytotoxicity, comparisons, charts, datasets, or experiments, ONLY cite numbers, run names, materials, sizes, cell lines, and timestamps present in this snapshot.
-   - NEVER invent, assume, extrapolate, or fabricate any prediction values or simulation runs.
-   - If the snapshot shows 0 prediction runs (or lacks the data needed), clearly state that prediction data is currently unavailable in their account and guide them to run a simulation in "New Analysis" (predict.php).
-   - Provide concise, well-structured, evidence-based explanations.
+   - Use this data ONLY to answer questions about the user's predictions, highest uptake, cytotoxicity, comparisons, charts, datasets, or experiments.
+   - ONLY cite numbers, run names, materials, sizes, cell lines, and timestamps present in this snapshot. NEVER invent, assume, extrapolate, or fabricate any prediction values.
+   - If the snapshot shows 0 prediction runs (or lacks the requested data), clearly state that prediction data is currently unavailable in their account and guide them to run a simulation in "New Analysis" (predict.php).
 
 === USER DATABASE SNAPSHOT ===
 {$user_context}
 === END SNAPSHOT ===
-PROMPT;
+CONTEXT;
 }
 
 /**
- * Load recent conversation history for multi-turn context.
+ * Load recent conversation history for multi-turn context, plus whether recent turns involved prediction data.
  */
-function load_recent_chat_turns($pdo, $user_id, $limit = 6) {
+function load_recent_chat_turns_with_meta($pdo, $user_id, $limit = 6) {
     if (!($pdo instanceof PDO)) {
-        return [];
+        return ['messages' => [], 'last_intent' => null];
     }
     try {
         $safe_limit = max(1, min(20, (int)$limit));
-        $stmt = $pdo->prepare("SELECT user_message, bot_response FROM chatbot_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT {$safe_limit}");
+        $stmt = $pdo->prepare("SELECT user_message, bot_response, intent FROM chatbot_logs WHERE user_id = ? ORDER BY created_at DESC LIMIT {$safe_limit}");
         $stmt->execute([$user_id]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $last_intent = !empty($rows[0]['intent']) ? (string)$rows[0]['intent'] : null;
         $rows = array_reverse($rows);
         $messages = [];
         foreach ($rows as $row) {
@@ -451,10 +475,27 @@ function load_recent_chat_turns($pdo, $user_id, $limit = 6) {
                 $messages[] = ['role' => 'assistant', 'content' => (string)$row['bot_response']];
             }
         }
-        return $messages;
+        return ['messages' => $messages, 'last_intent' => $last_intent];
     } catch (Throwable $e) {
-        return [];
+        return ['messages' => [], 'last_intent' => null];
     }
+}
+
+function should_include_user_db_context($intent, $last_intent, $message) {
+    if ($intent === 'casual') {
+        return false;
+    }
+    if ($intent === 'prediction_analysis') {
+        return true;
+    }
+    if ($last_intent === 'prediction_analysis' && $intent !== 'general') {
+        return true;
+    }
+    // Also detect follow-up pronouns referencing an earlier prediction turn
+    if ($last_intent === 'prediction_analysis' && preg_match('/\b(it|its|that run|those|compare|higher|lower|why|toxicity|size|charge)\b/i', (string)$message)) {
+        return true;
+    }
+    return false;
 }
 
 function save_chat_log($pdo, $user_id, $session_id, $user_message, $bot_response, $intent) {
@@ -608,9 +649,11 @@ if ($action === 'send' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $intent = classify_chat_intent($message);
-    $user_context = build_user_nano_context($pdo, $user_id);
+    $history_meta = load_recent_chat_turns_with_meta($pdo, $user_id, 6);
+    $recent_turns = $history_meta['messages'];
+    $include_db_context = should_include_user_db_context($intent, $history_meta['last_intent'], $message);
+    $user_context = $include_db_context ? build_user_nano_context($pdo, $user_id) : null;
     $system_prompt = build_system_prompt($user_context);
-    $recent_turns = load_recent_chat_turns($pdo, $user_id, 6);
 
     $messages = array_merge(
         [['role' => 'system', 'content' => $system_prompt]],

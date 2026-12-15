@@ -73,11 +73,41 @@ function formatChatMarkdown(rawText) {
     .replace(/\n/g, '<br>');
 }
 
-// Offline Biophysical Fallback Resolver (used only on public pages or if Ollama is unavailable for general queries)
-function resolveBotResponse(userMsg) {
-  const msgLower = (userMsg || '').toLowerCase();
+// Offline Biophysical & General Conversation Fallback Resolver (used only on public pages or if Ollama is unavailable)
+function isCasualGreeting(userMsg) {
+  const clean = (userMsg || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  return /^(hi+|hello+|hey+|hii+|hola|yo|sup|good morning|good afternoon|good evening|how are you|how r u|how are you doing|whats up|what is up|who are you|what are you|what can you do|thanks?|thank you|thx|bye+|goodbye|see you)$/.test(clean) || clean.includes('joke');
+}
 
-  if (msgLower.includes('size') || msgLower.includes('optimal') || msgLower.includes('diameter')) {
+function resolveBotResponse(userMsg) {
+  const raw = (userMsg || '').trim();
+  const msgLower = raw.toLowerCase();
+  const clean = msgLower.replace(/[^a-z0-9\s]/g, '').trim();
+
+  // 1. Natural greetings & casual conversation (no nanoparticle recommendations)
+  if (/^(hi+|hello+|hey+|hii+|hola|yo|sup|good morning|good afternoon|good evening)$/.test(clean)) {
+    return "Hello! I'm NanoBot, your NanoAnalyzer assistant. How can I help you today?";
+  }
+  if (/^(how are you|how r u|how are you doing|whats up|what is up)$/.test(clean)) {
+    return "I'm doing great, thanks for asking! How can I assist you today?";
+  }
+  if (/^(who are you|what are you|what can you do|help)$/.test(clean)) {
+    return "I'm NanoBot! I can chat about general topics, explain NanoAnalyzer features, discuss nanoparticle science, and analyze your saved predictions when you're signed in with Ollama connected.";
+  }
+  if (/^(thanks?|thank you|thx)$/.test(clean)) {
+    return "You're welcome! Let me know if there's anything else I can help with.";
+  }
+  if (/^(bye+|goodbye|see you)$/.test(clean)) {
+    return "Goodbye! Have a great day!";
+  }
+  if (clean.includes('joke')) {
+    return "Why do programmers prefer dark mode? Because light attracts bugs!";
+  }
+
+  // 2. NanoAnalyzer project & domain-specific scientific guidance
+  if (msgLower.includes('nanoanalyzer') || msgLower.includes('predict.php') || msgLower.includes('methodology') || msgLower.includes('formula')) {
+    return "NanoAnalyzer simulates nanoparticle cellular uptake, cytotoxicity, and delivery efficiency using a deterministic biophysical model combining a 45 nm Gaussian size-uptake curve, zeta potential electrostatics, core material affinity, cell-line receptor modifiers, and Michaelis-Menten exposure time kinetics.";
+  } else if (msgLower.includes('size') || msgLower.includes('optimal') || msgLower.includes('diameter')) {
     return "In thermodynamic receptor-mediated endocytosis models, 40nm to 50nm diameter nanoparticles exhibit optimal cellular wrapping enthalpy and maximum internalisation rates. Particles below 20nm diffuse out rapidly, while particles above 100nm experience kinetic steric hindrance.";
   } else if (msgLower.includes('charge') || msgLower.includes('zeta') || msgLower.includes('surface')) {
     return "Cationic (positively charged, +15mV to +35mV) nanoparticles bind strongly to negatively charged sialic acid and proteoglycans on cell membranes via electrostatic attraction, enhancing uptake by up to 45%, though higher charges (>+40mV) increase membrane lysis cytotoxicity.";
@@ -87,9 +117,9 @@ function resolveBotResponse(userMsg) {
     return "Cytotoxicity is directly correlated with reactive oxygen species (ROS) generation, core material dissolution (e.g. unpassivated Quantum Dots or Zinc Oxide), and high positive zeta potential. Gold and PLGA exhibit low toxicity indices under 15%.";
   } else if (msgLower.includes('hela') || msgLower.includes('cancer') || msgLower.includes('cell')) {
     return "Cancerous cell lines such as HeLa and MDA-MB-231 feature overexpressed EGFR and transferrin receptors, exhibiting 30-60% higher baseline uptake rates compared to normal non-cancerous somatic cells (e.g. HEK293).";
-  } else {
-    return "NanoBot Analysis: Based on structural nanomedicine models, optimizing core material coating and maintaining a 45nm diameter maximizes cellular uptake while keeping cytotoxicity low. Sign in and ensure Ollama (llama3.2:latest) is running for full AI analysis of your saved predictions.";
   }
+
+  return "I'm currently in lightweight offline mode because the Ollama (llama3.2:latest) service isn't reachable right now. Once Ollama is connected, I can answer general questions as well as analyze your saved NanoAnalyzer predictions!";
 }
 
 function isPredictionPersonalQuery(text) {
@@ -326,7 +356,9 @@ function initNanoChatController(opts) {
         } else {
           const errMsg = (data && data.error) ? data.error : 'Unable to get a response from the AI service.';
           if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
-            createMessageRow('bot', `${errMsg}\n\n[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+            const fallbackReply = resolveBotResponse(text);
+            const showErrPrefix = !isCasualGreeting(text);
+            createMessageRow('bot', showErrPrefix ? `${errMsg}\n\n[Offline Fallback]\n${fallbackReply}` : fallbackReply);
           } else {
             createMessageRow('bot', errMsg);
           }
@@ -375,7 +407,9 @@ function initNanoChatController(opts) {
           typingRow.remove();
           const errText = payload.error || 'AI service is currently unavailable.';
           if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
-            createMessageRow('bot', `${errText}\n\n[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+            const fallbackReply = resolveBotResponse(text);
+            const showErrPrefix = !isCasualGreeting(text);
+            createMessageRow('bot', showErrPrefix ? `${errText}\n\n[Offline Fallback]\n${fallbackReply}` : fallbackReply);
           } else if (botRowObj) {
             botRowObj.bubble.innerHTML = formatChatMarkdown(fullText + '\n\n' + errText);
           } else {
@@ -419,7 +453,9 @@ function initNanoChatController(opts) {
     } catch (err) {
       if (typingRow.parentNode) typingRow.remove();
       if (opts.allowOfflineFallback && !isPredictionPersonalQuery(text)) {
-        createMessageRow('bot', `[Offline Biophysical Fallback]\n${resolveBotResponse(text)}`);
+        const fallbackReply = resolveBotResponse(text);
+        const showErrPrefix = !isCasualGreeting(text);
+        createMessageRow('bot', showErrPrefix ? `[Offline Fallback]\n${fallbackReply}` : fallbackReply);
       } else {
         createMessageRow('bot', 'Network or server error communicating with NanoBot AI. Please try again.');
       }
