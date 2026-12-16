@@ -224,7 +224,7 @@ function initNanoChatController(opts) {
 
   async function refreshStatus() {
     try {
-      const res = await fetch('chatbot_api.php?action=status', { credentials: 'same-origin' });
+      const res = await fetch('chatbot_.php?action=status', { credentials: 'same-origin' });
       if (res.status === 401) {
         if (statusText) {
           statusText.textContent = '● Sign in for live prediction AI';
@@ -276,7 +276,7 @@ function initNanoChatController(opts) {
   async function loadHistory() {
     if (historyLoaded) return;
     try {
-      const res = await fetch('chatbot_api.php?action=history', { credentials: 'same-origin' });
+      const res = await fetch('chatbot_.php?action=history', { credentials: 'same-origin' });
       if (!res.ok) return;
       const data = await res.json();
       if (data.ok && Array.isArray(data.history) && data.history.length > 0) {
@@ -296,7 +296,7 @@ function initNanoChatController(opts) {
   async function handleClear() {
     if (isSending) return;
     try {
-      const res = await fetch('chatbot_api.php?action=clear', {
+      const res = await fetch('chatbot_.php?action=clear', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -326,7 +326,7 @@ function initNanoChatController(opts) {
     const typingRow = appendTypingIndicator();
 
     try {
-      const response = await fetch('chatbot_api.php?action=send', {
+      const response = await fetch('chatbot_.php?action=send', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
